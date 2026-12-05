@@ -1,4 +1,4 @@
-"""Installed entry point for sign-box."""
+"""Installed entry point for signboxtools."""
 
 import argparse
 import base64
@@ -18,12 +18,12 @@ from sign_box.storage import URL, Paths, atomic_write, json_bytes, read_json, va
 from sign_box.subscriptions import LIMIT, catalog
 
 HELP = """Examples:
-  sign-box subscription add provider
-  sign-box sync provider
-  sign-box list "example city"
-  sign-box test ID
-  sign-box apply ID
-  sign-box status
+  signboxtools subscription add provider
+  signboxtools sync provider
+  signboxtools list "example city"
+  signboxtools test ID
+  signboxtools apply ID
+  signboxtools status
 
 Use status for the installed tunnel. An active TUN may intercept the separate
 SOCKS test. If switching fails, apply restores the previous config and service
@@ -32,12 +32,12 @@ state. Fish can complete commands, subscription names and profile IDs."""
 
 def arguments():
     parser = argparse.ArgumentParser(
-        prog="sign-box",
+        prog="signboxtools",
         description="Manage sing-box profiles and subscriptions.",
         epilog=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", action="version", version=f"sign-box {version('sign-box')}")
+    parser.add_argument("--version", action="version", version=f"signboxtools {version('sign-box')}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("help", help="show this help")
     commands.add_parser("status", help="show the installed profile and verify HTTPS")
@@ -166,7 +166,7 @@ def test_profile(identifier, profile):
         return True
     print(f"{identifier}: FAIL (SOCKS/HTTPS)", file=sys.stderr)
     if runtime.service_state() == "active":
-        print("System TUN is active and may intercept this test. Check sign-box status.", file=sys.stderr)
+        print("System TUN is active and may intercept this test. Check signboxtools status.", file=sys.stderr)
     return False
 
 
@@ -284,5 +284,5 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"sign-box: {error}", file=sys.stderr)
+        print(f"signboxtools: {error}", file=sys.stderr)
         return 1

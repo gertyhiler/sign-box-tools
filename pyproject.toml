@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sign-box"
-version = "0.1.0"
+version = "0.1.1"
 description = "Manage sing-box profiles and subscriptions on Linux and WSL"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 
 [project.scripts]
-sign-box = "sign_box.cli:main"
+signboxtools = "sign_box.cli:main"
 
 [dependency-groups]
 dev = ["pyinstaller>=6.17,<7", "ruff>=0.14,<1"]

@@ -1,0 +1,48 @@
+function __signboxtools_after
+    set -l words (commandline -opc)
+    set -e words[1]
+    test (count $words) -eq (count $argv); or return 1
+
+    for token in $argv
+        test "$words[1]" = "$token"; or return 1
+        set -e words[1]
+    end
+end
+
+function __signboxtools_subscriptions
+    command signboxtools subscription list
+end
+
+function __signboxtools_profiles
+    command signboxtools __profile-rows |
+        awk -F '\t' '{ description = ($4 == "" ? $2 " " $3 : $4); print $1 "\t" description }'
+end
+
+function __signboxtools_sync_from
+    set -l words (commandline -opc)
+    test "$words[2]" = sync; or return 1
+    string match -rq '^[a-z0-9][a-z0-9-]{0,63}$' -- "$words[3]"; or return 1
+    test (count $words) -eq 3; or __signboxtools_after sync "$words[3]" --from
+end
+
+complete -c signboxtools -f
+complete -c signboxtools -n '__signboxtools_after' -s h -l help -d 'Показать справку'
+complete -c signboxtools -n '__signboxtools_after' -a help -d 'Показать справку'
+complete -c signboxtools -n '__signboxtools_after' -a list -d 'Список профилей'
+complete -c signboxtools -n '__signboxtools_after' -a status -d 'Состояние туннеля и HTTPS'
+complete -c signboxtools -n '__signboxtools_after' -a test -d 'Проверить профиль через SOCKS'
+complete -c signboxtools -n '__signboxtools_after' -a build -d 'Собрать конфиг'
+complete -c signboxtools -n '__signboxtools_after' -a apply -d 'Применить профиль'
+complete -c signboxtools -n '__signboxtools_after' -a start -d 'Запустить туннель'
+complete -c signboxtools -n '__signboxtools_after' -a stop -d 'Остановить туннель'
+complete -c signboxtools -n '__signboxtools_after' -a subscription -d 'Управление подписками'
+complete -c signboxtools -n '__signboxtools_after' -a sync -d 'Обновить подписки'
+
+complete -c signboxtools -n '__signboxtools_after subscription' -a list -d 'Имена подписок'
+complete -c signboxtools -n '__signboxtools_after subscription' -a add -d 'Добавить или заменить ссылку'
+complete -c signboxtools -n '__signboxtools_after subscription' -a remove -d 'Удалить подписку и кеш'
+complete -c signboxtools -n '__signboxtools_after subscription add; or __signboxtools_after subscription remove; or __signboxtools_after sync' -a '(__signboxtools_subscriptions)'
+
+complete -c signboxtools -n '__signboxtools_after test' -l all -d 'Проверить все профили'
+complete -c signboxtools -n '__signboxtools_after test; or __signboxtools_after build; or __signboxtools_after apply' -a '(__signboxtools_profiles)'
+complete -c signboxtools -n __signboxtools_sync_from -l from -r -F -a '-' -d 'Импортировать из файла или stdin'

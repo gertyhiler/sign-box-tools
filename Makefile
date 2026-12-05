@@ -20,14 +20,14 @@ test: ## Run tests against an isolated filesystem and fake service
 	uv run --locked python -m unittest discover -s tests -v
 verify: check test ## Run static checks and tests
 build: ## Build the single-file executable for the current platform
-	uv run --locked pyinstaller --noconfirm --onefile --name sign-box --paths src --copy-metadata sign-box \
+	uv run --locked pyinstaller --noconfirm --onefile --name signboxtools --paths src --copy-metadata sign-box \
 		--add-data 'src/sign_box/base.example.json:sign_box' --add-data 'src/sign_box/service.py:sign_box' \
 		src/sign_box/__main__.py
 install: build ## Install the executable and Fish completion for this user
 	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(FISH_COMPLETIONS)"
-	install -m 0755 dist/sign-box "$(DESTDIR)$(PREFIX)/bin/sign-box"
-	install -m 0644 completions/sign-box.fish "$(DESTDIR)$(FISH_COMPLETIONS)/sign-box.fish"
+	install -m 0755 dist/signboxtools "$(DESTDIR)$(PREFIX)/bin/signboxtools"
+	install -m 0644 completions/signboxtools.fish "$(DESTDIR)$(FISH_COMPLETIONS)/signboxtools.fish"
 uninstall: ## Remove the installed command and completion
-	rm -f -- "$(DESTDIR)$(PREFIX)/bin/sign-box" "$(DESTDIR)$(FISH_COMPLETIONS)/sign-box.fish"
+	rm -f -- "$(DESTDIR)$(PREFIX)/bin/signboxtools" "$(DESTDIR)$(FISH_COMPLETIONS)/signboxtools.fish"
 clean: ## Remove build output
-	rm -rf -- build dist sign-box.spec
+	rm -rf -- build dist signboxtools.spec

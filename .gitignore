@@ -2,7 +2,7 @@
 /.ruff_cache/
 /build/
 /dist/
-/sign-box.spec
+/signboxtools.spec
 __pycache__/
 *.py[cod]
 /.env*
