@@ -1,0 +1,14 @@
+/.venv/
+/.ruff_cache/
+/build/
+/dist/
+/sign-box.spec
+__pycache__/
+*.py[cod]
+/.env*
+/subscriptions.conf
+/profiles/
+/rules/
+/base.json
+/.state/
+.DS_Store
