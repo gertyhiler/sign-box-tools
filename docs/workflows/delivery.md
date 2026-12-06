@@ -2,11 +2,12 @@
 
 This repository builds a Linux executable for installation in the user's path.
 For local work, record the candidate revision, run the applicable checks in
-[Testing](../TESTING.md) and preserve the verification output. There is no
-configured public remote or issue tracker in the current checkout.
+[Testing](../TESTING.md) and preserve the verification output. The public
+repository is [gertyhiler/sign-box-tools](https://github.com/gertyhiler/sign-box-tools).
 
-When publication is in scope, prepare a draft pull request for the reviewed
-candidate, record the actual target revision, and run the
+The first publication seeds `main` from the reviewed local history. For
+subsequent changes targeting `main`, prepare a draft pull request when
+publication is in scope, record the actual target revision, and run the
 [verification workflow](../../.github/workflows/verify.yml). Review the runtime
 and packaging changes at that revision. The owner approves the candidate before
 release or installation on the target environment. Repeat affected checks if
