@@ -1,6 +1,7 @@
 # Terminal demo
 
-[Download the video](demo.mp4?raw=1) or [view the animated preview](demo.webp).
+[Download the video](https://raw.githubusercontent.com/gertyhiler/sign-box-tools/main/docs/media/demo.mp4)
+or [view the animated preview](demo.webp).
 These captures come from the Textual TUI. The profiles, routes, IPs,
 timings and responses use synthetic data.
 

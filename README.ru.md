@@ -14,7 +14,7 @@
 
 ![Демо signboxtools в терминале](docs/media/demo.webp)
 
-[Скачать видео MP4](docs/media/demo.mp4?raw=1) · [Как воспроизвести демо](docs/media/README.md)
+[Скачать видео MP4](https://raw.githubusercontent.com/gertyhiler/sign-box-tools/main/docs/media/demo.mp4) · [Как воспроизвести демо](docs/media/README.md)
 
 [Установка](#установка) · [Терминальный интерфейс](#терминальный-интерфейс) · [Маршрутизация](#маршрутизация) · [Документация](docs/README.md)
 
