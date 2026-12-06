@@ -13,7 +13,7 @@ and roll back a configuration if the post-apply HTTPS check fails.
 
 ![signboxtools terminal demo showing profile navigation, routing and IPv4 diagnostics](docs/media/demo.webp)
 
-[Watch the MP4](docs/media/demo.mp4) · [Reproduce the demo](docs/media/README.md)
+[Download the MP4](docs/media/demo.mp4?raw=1) · [Reproduce the demo](docs/media/README.md)
 
 [Install](#install) · [Terminal UI](#terminal-ui) · [Routing groups](#routing-groups) · [Documentation](docs/README.md)
 
