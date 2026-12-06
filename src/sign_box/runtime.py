@@ -4,6 +4,7 @@ import copy
 import hashlib
 import ipaddress
 import json
+import secrets
 import socket
 import subprocess
 import tempfile
@@ -11,7 +12,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from sign_box.storage import json_bytes, read_json
+from sign_box.service import RELAY_TAG, relay_ready
+from sign_box.storage import atomic_write, json_bytes, read_json
 
 LIVE = Path("/etc/sing-box/config.json")
 PROBE_URL = "https://example.com/"
@@ -152,16 +154,76 @@ def same_config(candidate, installed):
         return candidate == installed
 
 
-def timed_socks_probe(profile):
+def same_outbound(left, right):
+    def normalize(proxy):
+        resolver = proxy.get("domain_resolver")
+        return proxy | {"domain_resolver": {"server": resolver}} if isinstance(resolver, str) else proxy
+
+    return bool(right) and normalize(left) == normalize(right)
+
+
+def relay_credentials(paths):
+    return paths.state / "probe-relay.json"
+
+
+def configure_probe_relay(paths):
+    location = relay_credentials(paths)
+    with paths.subscription_lock():
+        if location.exists():
+            return read_json(location)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            credentials = {"port": listener.getsockname()[1], "password": secrets.token_hex(24)}
+        atomic_write(location, json_bytes(credentials))
+        return credentials
+
+
+def profile_probe(paths, profile):
+    if service_state() != "active":
+        return timed_socks_probe(profile)
+    try:
+        config = read_json(LIVE)
+    except (FileNotFoundError, PermissionError):
+        config = None
+    if config is not None:
+        if same_outbound(outbound(profile), outbound(config)):
+            return timed_probe()
+        if not any(entry.get("type") == "tun" for entry in config.get("inbounds", [])):
+            return timed_socks_probe(profile)
+    try:
+        relay = read_json(relay_credentials(paths))
+    except FileNotFoundError:
+        return ProbeResult("relay-required")
+    if not relay_ready(relay):
+        return ProbeResult("relay-unavailable")
+    return timed_socks_probe(profile, relay)
+
+
+def timed_socks_probe(profile, relay=None):
     with tempfile.TemporaryDirectory(prefix="sign-box-probe-") as directory:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
+        outbounds = profile["outbounds"]
+        if relay is not None:
+            outbounds = [
+                entry | {"detour": RELAY_TAG} if entry.get("tag") == "proxy" else entry for entry in outbounds
+            ]
+            outbounds.append(
+                {
+                    "type": "socks",
+                    "tag": RELAY_TAG,
+                    "server": "127.0.0.1",
+                    "server_port": relay["port"],
+                    "username": RELAY_TAG,
+                    "password": relay["password"],
+                }
+            )
         test = {
             "log": {"level": "warn"},
             "dns": {"servers": [{"type": "local", "tag": "local"}]},
             "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": port}],
-            "outbounds": profile["outbounds"],
+            "outbounds": outbounds,
             "route": {"final": "proxy", "default_domain_resolver": "local", "auto_detect_interface": True},
         }
         path = Path(directory) / "socks.json"

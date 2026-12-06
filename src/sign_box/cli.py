@@ -27,8 +27,8 @@ Examples:
   signboxtools apply ID
   signboxtools status
 
-Use status for the installed tunnel. An active TUN may intercept the separate
-SOCKS test. If switching fails, apply restores the previous config and service
+Use probe-relay once to enable direct candidate tests while TUN is active.
+If switching fails, apply restores the previous config and service
 state. Fish can complete commands, subscription names and profile IDs."""
 
 
@@ -43,6 +43,9 @@ def arguments():
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("help", help="show this help")
     commands.add_parser("status", help="show the installed profile and verify HTTPS")
+    commands.add_parser(
+        "probe-relay", help="enable the loopback relay for testing while TUN runs (sudo once)"
+    )
     commands.add_parser("start", help="start the installed config (sudo)")
     commands.add_parser("stop", help="stop the system service (sudo)")
     commands.add_parser("list", help="list or filter profiles").add_argument("filter", nargs="?", default="")
@@ -166,14 +169,23 @@ def sync(paths, name, source, report=report):
     return result
 
 
-def test_profile(identifier, profile):
-    if runtime.socks_probe(profile):
-        print(f"{identifier}: OK (HTTPS via SOCKS)")
-        return True
-    print(f"{identifier}: FAIL (SOCKS/HTTPS)", file=sys.stderr)
-    if runtime.service_state() == "active":
-        print("System TUN is active and may intercept this test. Check signboxtools status.", file=sys.stderr)
-    return False
+def probe_failure(result):
+    if result.status == "relay-required":
+        return "TUN is active. Run signboxtools probe-relay once to enable direct tests."
+    if result.status == "relay-unavailable":
+        return "The configured probe relay did not authenticate. Check signboxtools probe-relay."
+    if result.status == "timeout":
+        return "HTTPS probe timed out."
+    return "SOCKS/HTTPS check failed."
+
+
+def test_profile(paths, identifier, profile):
+    result = runtime.profile_probe(paths, profile)
+    if result.ok:
+        print(f"{identifier}: OK ({result.milliseconds} ms HTTPS)")
+    else:
+        print(f"{identifier}: {probe_failure(result)}", file=sys.stderr)
+    return result.ok
 
 
 def compile_profile(paths, profile):
@@ -203,11 +215,9 @@ def prepare_apply(paths, identifier):
             raise ValueError("Profile is already applied, but system HTTPS failed.")
         return None
 
-    if not runtime.socks_probe(profile):
-        message = "Profile failed the SOCKS/HTTPS check."
-        if runtime.service_state() == "active":
-            message += " The active system TUN may intercept this test."
-        raise ValueError(message)
+    result = runtime.profile_probe(paths, profile)
+    if not result.ok:
+        raise ValueError(probe_failure(result))
 
     assets = {}
     config = runtime.rule_content(config, assets)
@@ -263,6 +273,8 @@ def dispatch(parser, args, paths):
         healthy = runtime.probe()
         print(f"{label}: {'OK' if healthy else 'FAIL'}")
         return int(not healthy)
+    elif command == "probe-relay":
+        return runtime.privileged("probe-relay", runtime.configure_probe_relay(paths))
     elif command in {"start", "stop"}:
         status = runtime.privileged(command)
         if status == 0:
@@ -280,9 +292,9 @@ def dispatch(parser, args, paths):
         if args.all:
             success = False
             for identifier, _, profile in paths.profiles():
-                success = test_profile(identifier, profile) or success
+                success = test_profile(paths, identifier, profile) or success
             return int(not success)
-        return int(not test_profile(args.id, paths.profile(args.id)))
+        return int(not test_profile(paths, args.id, paths.profile(args.id)))
     else:
         return build_or_apply(paths, command, args.id)
     return 0

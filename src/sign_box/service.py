@@ -9,6 +9,7 @@ import os
 import pwd
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,8 @@ import time
 from pathlib import Path
 
 LIVE = Path("/etc/sing-box/config.json")
+RELAY_NAME = "00-signboxtools-probe.json"
+RELAY_TAG = "signboxtools-probe"
 BACKUPS = Path("/var/backups/sign-box")
 RULES = Path("/var/lib/sign-box/rules")
 SERVICE = "sing-box"
@@ -118,6 +121,94 @@ def materialize(config, assets):
         rule["path"] = str(target)
 
 
+def relay_config(credentials):
+    port, password = credentials.get("port"), credentials.get("password", "")
+    if type(port) is not int or not 1024 <= port <= 65535 or not re.fullmatch(r"[0-9a-f]{48}", password):
+        raise ValueError("Invalid probe relay credentials.")
+    return {
+        "inbounds": [
+            {
+                "type": "socks",
+                "tag": RELAY_TAG,
+                "listen": "127.0.0.1",
+                "listen_port": port,
+                "users": [{"username": RELAY_TAG, "password": password}],
+            }
+        ],
+        "route": {"rules": [{"inbound": [RELAY_TAG], "action": "route", "outbound": "direct"}]},
+    }
+
+
+def relay_ready(credentials):
+    password = credentials["password"].encode()
+    try:
+        with (
+            socket.create_connection(("127.0.0.1", credentials["port"]), 2) as connection,
+            connection.makefile("rb") as response,
+        ):
+            connection.sendall(b"\x05\x01\x02")
+            if response.read(2) != b"\x05\x02":
+                return False
+            username = RELAY_TAG.encode()
+            connection.sendall(
+                b"\x01" + bytes([len(username)]) + username + bytes([len(password)]) + password
+            )
+            return response.read(2) == b"\x01\x00"
+    except OSError:
+        return False
+
+
+def install_relay(credentials):
+    expected = relay_config(credentials)
+    if active_state() != "active":
+        raise ValueError("Start sing-box before enabling the probe relay.")
+    config_dir = LIVE.parent
+    exec_start = service_property("ExecStart")
+    if not re.search(rf"(?:-C|--config-directory) {re.escape(str(config_dir))}(?:[ ;]|$)", exec_start):
+        raise ValueError("The sing-box service must read its configuration directory with -C.")
+    path = config_dir / RELAY_NAME
+    if path.exists():
+        if json.loads(path.read_bytes()) != expected:
+            raise ValueError("A different probe relay is already installed.")
+        if not relay_ready(credentials):
+            raise ValueError("The installed probe relay did not authenticate.")
+        print("Probe relay is already enabled.")
+        return
+
+    write_atomic(path, (json.dumps(expected, indent=2) + "\n").encode(), 0o640, new_config_owner())
+    restarted = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="signboxtools-relay-") as temp:
+            merged = Path(temp) / "merged.json"
+            subprocess.run(
+                ["sing-box", "merge", str(merged), "-C", str(config_dir)],
+                check=True,
+                timeout=15,
+                stdout=subprocess.DEVNULL,
+            )
+            config = json.loads(merged.read_bytes())
+            routes = config.get("route", {}).get("rules", [])
+            if not routes:
+                raise ValueError("The probe route must appear before the system routing rules.")
+            first = routes[0]
+            if first.get("inbound") not in (RELAY_TAG, [RELAY_TAG]) or first.get("outbound") != "direct":
+                raise ValueError("The probe route must appear before the system routing rules.")
+            outbounds = config.get("outbounds", [])
+            if not any(entry.get("tag") == "direct" and entry.get("type") == "direct" for entry in outbounds):
+                raise ValueError("The system config needs an outbound of type direct with tag direct.")
+            subprocess.run(["sing-box", "check", "-c", str(merged)], check=True, timeout=15)
+        restarted = True
+        systemctl("restart")
+        if not healthy() or not relay_ready(credentials):
+            raise ValueError("The system HTTPS check or probe relay authentication failed.")
+    except BaseException:
+        path.unlink(missing_ok=True)
+        if restarted:
+            systemctl("restart")
+        raise
+    print("Probe relay enabled.")
+
+
 def apply(payload):
     original = LIVE.read_bytes() if LIVE.exists() else None
     expected = payload["expected"]
@@ -148,8 +239,10 @@ def apply(payload):
     with tempfile.NamedTemporaryFile(dir=LIVE.parent, prefix=".sign-box-check.") as file:
         file.write(candidate)
         file.flush()
+        relay_file = LIVE.parent / RELAY_NAME
+        options = ["-c", str(relay_file)] if relay_file.is_file() else []
         result = subprocess.run(
-            ["sing-box", "check", "-c", file.name],
+            ["sing-box", "check", *options, "-c", file.name],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=15,
@@ -190,6 +283,8 @@ def main():
                 systemctl(action)
             elif action == "apply":
                 apply(json.load(sys.stdin))
+            elif action == "probe-relay":
+                install_relay(json.load(sys.stdin))
             else:
                 return 2
     except (ValueError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:

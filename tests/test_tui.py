@@ -46,7 +46,7 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(manager.stop)
 
     async def test_navigation_search_and_ping(self):
-        with patch("sign_box.tui.runtime.timed_socks_probe", return_value=runtime.ProbeResult("ok", 46)):
+        with patch("sign_box.tui.runtime.profile_probe", return_value=runtime.ProbeResult("ok", 46)):
             async with self.app.run_test(size=(100, 26)) as pilot:
                 await pilot.pause()
                 self.assertEqual(self.app.selected(), "group:provider")

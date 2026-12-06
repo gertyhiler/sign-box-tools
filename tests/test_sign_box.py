@@ -135,3 +135,44 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(installed_path.stat().st_mode & 0o777, 0o644)
             with self.assertRaisesRegex(ValueError, "changed"):
                 service.apply(payload)
+
+
+class ProbeRoutingTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.paths = Paths(root / "config", root / "cache", root / "state")
+        self.active = {"type": "vless", "tag": "proxy", "server": "example.com", "domain_resolver": "local"}
+        self.candidate = {"type": "hysteria2", "tag": "proxy", "server": "example.net"}
+        live = root / "config.json"
+        atomic_write(live, json.dumps({"inbounds": [{"type": "tun"}], "outbounds": [self.active]}).encode())
+        for target, value in (("LIVE", live), ("service_state", lambda: "active")):
+            manager = patch.object(runtime, target, value)
+            manager.start()
+            self.addCleanup(manager.stop)
+
+    def test_active_profile_uses_running_tunnel(self):
+        profile = {"outbounds": [self.active | {"domain_resolver": {"server": "local"}}]}
+        result = runtime.ProbeResult("ok", 75)
+        with (
+            patch.object(runtime, "timed_probe", return_value=result) as live,
+            patch.object(runtime, "timed_socks_probe") as socks,
+        ):
+            self.assertEqual(runtime.profile_probe(self.paths, profile), result)
+            live.assert_called_once_with()
+            socks.assert_not_called()
+
+    def test_active_tun_uses_authenticated_relay_for_candidate(self):
+        profile = {"outbounds": [self.candidate]}
+        with patch.object(runtime, "timed_socks_probe", return_value=runtime.ProbeResult("ok", 42)) as socks:
+            self.assertEqual(runtime.profile_probe(self.paths, profile).status, "relay-required")
+            socks.assert_not_called()
+            credentials = runtime.configure_probe_relay(self.paths)
+            self.assertEqual(runtime.relay_credentials(self.paths).stat().st_mode & 0o777, 0o600)
+            self.assertEqual(runtime.configure_probe_relay(self.paths), credentials)
+            with patch.object(runtime, "relay_ready", return_value=False):
+                self.assertEqual(runtime.profile_probe(self.paths, profile).status, "relay-unavailable")
+            with patch.object(runtime, "relay_ready", return_value=True):
+                self.assertEqual(runtime.profile_probe(self.paths, profile).milliseconds, 42)
+            socks.assert_called_once_with(profile, credentials)

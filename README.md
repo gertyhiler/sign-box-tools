@@ -33,7 +33,13 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `q`, `Esc` | Exit from the main screen |
 
 The probe uses the same HTTPS endpoint as `status`. Results in the profile list
-are kept for the current session. The active system TUN may affect SOCKS results.
+are kept for the current session. The installed profile is measured over the
+running tunnel. Run `signboxtools probe-relay` once with sudo to test other
+profiles while TUN is active. Setup adds an authenticated loopback-only SOCKS
+listener with a direct route and briefly restarts sing-box. Once enabled,
+TCP and UDP probes use that listener without sudo. Without the relay, the CLI
+asks for setup instead of testing a candidate through the installed tunnel.
+
 During apply the normal terminal is available for sudo. The existing rollback
 restores the previous config and service state if switching fails.
 
@@ -69,7 +75,7 @@ signboxtools status
 
 Paste the subscription URL at the hidden prompt. `sync` accepts HTTPS feeds or a local file with `--from FILE` (use `-` for standard input). Plain text and Base64 feeds containing Hysteria2 and VLESS TCP URIs are supported. Invalid updates leave the previous cache in place.
 
-`test` uses a temporary SOCKS proxy without sudo. A running system TUN may intercept its upstream connections. Use `status` to verify the installed tunnel. `apply` validates the config, tests the candidate, starts the service, and checks HTTPS. On failure it restores the previous config and service state. `start` and `stop` manage the service using the installed config.
+`test` measures the installed profile through its live route and candidates through a temporary SOCKS without sudo. For a candidate with TUN active, enable the probe relay first. `apply` validates the config, tests the candidate, starts the service, and checks HTTPS. On failure it restores the previous config and service state. `start` and `stop` manage the service using the installed config.
 
 ## Configuration
 
@@ -77,8 +83,9 @@ Paste the subscription URL at the hidden prompt. `sync` accepts HTTPS feeds or a
 | --- | --- |
 | `~/.config/sign-box` | Optional `base.json`, `profiles/*.json`, rules, and `subscriptions.conf` |
 | `~/.cache/sign-box` | Downloaded catalogs and exported JSON configs |
-| `~/.local/state/sign-box` | User lock and last successful apply |
+| `~/.local/state/sign-box` | User lock, last successful apply and private probe relay credentials |
 | `/etc/sing-box/config.json` | Installed system config |
+| `/etc/sing-box/00-signboxtools-probe.json` | Optional service-only probe relay fragment |
 | `/var/lib/sign-box/rules` | Root-owned copies of local rule sets used by the service |
 | `/var/backups/sign-box` | System config backups and service lock |
 

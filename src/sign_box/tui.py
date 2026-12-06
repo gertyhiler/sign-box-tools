@@ -17,7 +17,7 @@ from textual.widgets import Button, DataTable, Input, Static
 from textual.worker import Worker, WorkerState
 
 from sign_box import runtime
-from sign_box.cli import finish_apply, prepare_apply, sync
+from sign_box.cli import finish_apply, prepare_apply, probe_failure, sync
 from sign_box.storage import read_json
 
 DEFAULT_PALETTE = {"accent": "#89b4fa", "success": "#a6e3a1", "error": "#f38ba8", "pending": "#f9e2af"}
@@ -78,20 +78,16 @@ def active_outbound():
         return {}
 
 
-def same_outbound(left, right):
-    def normalize(proxy):
-        resolver = proxy.get("domain_resolver")
-        return proxy | {"domain_resolver": {"server": resolver}} if isinstance(resolver, str) else proxy
-
-    return bool(right) and normalize(left) == normalize(right)
-
-
 def latency(result):
     if result is None:
         return "—"
     if result.ok:
         return f"{result.milliseconds} ms"
-    return "Timeout" if result.status == "timeout" else "Failed"
+    return {
+        "timeout": "Timeout",
+        "relay-required": "Set up relay",
+        "relay-unavailable": "Relay down",
+    }.get(result.status, "Failed")
 
 
 class ApplyConfirm(ModalScreen[bool]):
@@ -232,7 +228,9 @@ class SignBoxApp(App):
         self.query_one("#overview", Static).update(lines)
 
     def installed_profile(self):
-        matches = [item for item in self.profiles.values() if same_outbound(item.proxy, self.live_proxy)]
+        matches = [
+            item for item in self.profiles.values() if runtime.same_outbound(item.proxy, self.live_proxy)
+        ]
         return matches[0] if len(matches) == 1 else None
 
     def selected(self):
@@ -391,7 +389,7 @@ class SignBoxApp(App):
         key = self.selected()
         if key in self.profiles:
             profile = self.profiles[key]
-            self.start_job("ping", key, lambda: runtime.timed_socks_probe(profile.config))
+            self.start_job("ping", key, lambda: runtime.profile_probe(self.paths, profile.config))
             self.render_profiles()
 
     def action_refresh_subscription(self):
@@ -460,8 +458,7 @@ class SignBoxApp(App):
                 self.current_ip = result or "Unavailable"
             elif operation == "ping":
                 self.probes[key] = result
-                if not result.ok and self.service == "active":
-                    self.notice("The active system TUN may have intercepted the SOCKS test.")
+                self.notice(f"{key}: {latency(result)}" if result.ok else probe_failure(result))
             elif operation == "sync":
                 self.reload_profiles()
                 if result:
