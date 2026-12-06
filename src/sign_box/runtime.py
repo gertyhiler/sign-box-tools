@@ -2,11 +2,13 @@
 
 import copy
 import hashlib
+import ipaddress
 import json
 import socket
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from sign_box.storage import json_bytes, read_json
@@ -27,7 +29,17 @@ def outbound(config):
     return next((entry for entry in config.get("outbounds", []) if entry.get("tag") == "proxy"), {})
 
 
-def probe(proxy=""):
+@dataclass(frozen=True)
+class ProbeResult:
+    status: str
+    milliseconds: int | None = None
+
+    @property
+    def ok(self):
+        return self.status == "ok"
+
+
+def timed_probe(proxy=""):
     result = subprocess.run(
         [
             "curl",
@@ -44,7 +56,7 @@ def probe(proxy=""):
             "-o",
             "/dev/null",
             "-w",
-            "%{http_code}",
+            "%{http_code} %{time_starttransfer}",
             PROBE_URL,
         ],
         stdout=subprocess.PIPE,
@@ -52,7 +64,44 @@ def probe(proxy=""):
         timeout=14,
         check=False,
     )
-    return result.returncode == 0 and result.stdout.startswith(b"2")
+    if result.returncode == 28:
+        return ProbeResult("timeout")
+    code, _, elapsed = result.stdout.partition(b" ")
+    if result.returncode == 0 and code.startswith(b"2") and elapsed:
+        return ProbeResult("ok", round(float(elapsed) * 1000))
+    return ProbeResult("error")
+
+
+def probe(proxy=""):
+    return timed_probe(proxy).ok
+
+
+def public_ip(url):
+    result = subprocess.run(
+        [
+            "curl",
+            "-qfsS",
+            "--proxy",
+            "",
+            "--connect-timeout",
+            "4",
+            "--max-time",
+            "6",
+            "--max-filesize",
+            "256",
+            "--",
+            url,
+        ],
+        capture_output=True,
+        timeout=8,
+        check=False,
+    )
+    if result.returncode == 0:
+        try:
+            return str(ipaddress.ip_address(result.stdout.decode("ascii").strip()))
+        except ValueError:
+            pass
+    return None
 
 
 def checked_sing_box(*arguments):
@@ -103,7 +152,7 @@ def same_config(candidate, installed):
         return candidate == installed
 
 
-def socks_probe(profile):
+def timed_socks_probe(profile):
     with tempfile.TemporaryDirectory(prefix="sign-box-probe-") as directory:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -128,10 +177,11 @@ def socks_probe(profile):
                 while process.poll() is None and time.monotonic() < deadline:
                     try:
                         with socket.create_connection(("127.0.0.1", port), 0.1):
-                            return process.poll() is None and probe(f"socks5h://127.0.0.1:{port}")
+                            if process.poll() is None:
+                                return timed_probe(f"socks5h://127.0.0.1:{port}")
                     except ConnectionRefusedError:
                         time.sleep(0.1)
-                return False
+                return ProbeResult("error")
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -139,6 +189,10 @@ def socks_probe(profile):
                         process.wait(timeout=2)
                     except subprocess.TimeoutExpired:
                         process.kill()
+
+
+def socks_probe(profile):
+    return timed_socks_probe(profile).ok
 
 
 def privileged(action, payload=None):

@@ -1,0 +1,476 @@
+"""Interactive terminal view over the normal CLI operations."""
+
+import os
+import re
+import subprocess
+import tomllib
+from dataclasses import dataclass
+from typing import ClassVar
+from urllib.parse import urlsplit
+
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Input, Static
+from textual.worker import Worker, WorkerState
+
+from sign_box import runtime
+from sign_box.cli import finish_apply, prepare_apply, sync
+from sign_box.storage import read_json
+
+DEFAULT_PALETTE = {"accent": "#89b4fa", "success": "#a6e3a1", "error": "#f38ba8", "pending": "#f9e2af"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    colors: bool = True
+    nerd_icons: bool = True
+    ip_url: str = "https://api.ipify.org/"
+    palette: dict | None = None
+
+    @classmethod
+    def load(cls, paths):
+        path = paths.config / "tui.toml"
+        if not path.is_file():
+            return cls()
+        with path.open("rb") as file:
+            data = tomllib.load(file)
+        colors, icons = data.get("colors", True), data.get("nerd_icons", True)
+        palette = data.get("palette", {})
+        url = data.get("ip_url", cls.ip_url)
+        if type(colors) is not bool or type(icons) is not bool:
+            raise ValueError("tui.toml: colors and nerd_icons must be true or false.")
+        if not isinstance(palette, dict) or any(
+            key not in DEFAULT_PALETTE
+            or not isinstance(value, str)
+            or not re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+            for key, value in palette.items()
+        ):
+            raise ValueError("tui.toml: palette entries must use known keys and #RRGGBB colors.")
+        if not isinstance(url, str) or (
+            url and (urlsplit(url).scheme != "https" or not urlsplit(url).hostname)
+        ):
+            raise ValueError("tui.toml: ip_url must be an HTTPS URL or an empty string.")
+        return cls(colors, icons, url, palette)
+
+
+@dataclass(frozen=True)
+class Profile:
+    identifier: str
+    label: str
+    config: dict
+
+    @property
+    def proxy(self):
+        return runtime.outbound(self.config)
+
+    @property
+    def group(self):
+        return self.identifier.split("/")[0] if "/" in self.identifier else ""
+
+
+def active_outbound():
+    try:
+        return runtime.outbound(read_json(runtime.LIVE))
+    except (FileNotFoundError, PermissionError):
+        return {}
+
+
+def same_outbound(left, right):
+    def normalize(proxy):
+        resolver = proxy.get("domain_resolver")
+        return proxy | {"domain_resolver": {"server": resolver}} if isinstance(resolver, str) else proxy
+
+    return bool(right) and normalize(left) == normalize(right)
+
+
+def latency(result):
+    if result is None:
+        return "—"
+    if result.ok:
+        return f"{result.milliseconds} ms"
+    return "Timeout" if result.status == "timeout" else "Failed"
+
+
+class ApplyConfirm(ModalScreen[bool]):
+    BINDINGS: ClassVar = [Binding("escape,q", "cancel", "Cancel"), Binding("y", "accept", "Apply")]
+
+    def __init__(self, label):
+        super().__init__()
+        self.label = label
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm"):
+            yield Static(Text(f"Apply {self.label}?"), id="confirm-title")
+            yield Static("Checks the profile and may prompt for sudo.")
+            with Horizontal():
+                yield Button("Cancel", id="cancel")
+                yield Button("Apply", id="accept", variant="primary")
+
+    def on_mount(self):
+        self.query_one("#cancel", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed):
+        self.dismiss(event.button.id == "accept")
+
+    def action_cancel(self):
+        self.dismiss(False)
+
+    def action_accept(self):
+        self.dismiss(True)
+
+
+class SignBoxApp(App):
+    TITLE = "signboxtools"
+    ENABLE_COMMAND_PALETTE = False
+    CSS = """
+    Screen { layout: vertical; }
+    #overview { height: 5; padding: 0 1; border-bottom: solid $primary; }
+    #profiles { height: 1fr; margin: 0 1; }
+    #profiles > .datatable--cursor { text-style: reverse bold; }
+    #search { display: none; }
+    #search.visible { display: block; height: 3; margin: 0 1; }
+    #notice, #keys { height: 1; padding: 0 1; }
+    #notice { text-style: bold; }
+    #keys { border-top: solid $primary; height: 2; }
+    ApplyConfirm { align: center middle; }
+    #confirm { width: 58; max-width: 94%; height: auto; border: solid $primary; padding: 1 2; }
+    #confirm-title { text-style: bold; }
+    #confirm Horizontal { height: auto; margin-top: 1; }
+    #confirm Button { margin-right: 1; }
+    """
+    BINDINGS: ClassVar = [
+        Binding("j,down", "move(1)", "Down"),
+        Binding("k,up", "move(-1)", "Up"),
+        Binding("h,left", "collapse", "Collapse"),
+        Binding("l,right", "expand", "Expand"),
+        Binding("enter", "toggle_group", "Toggle group"),
+        Binding("/", "search", "Search"),
+        Binding("p", "ping", "Ping"),
+        Binding("a", "apply_profile", "Apply"),
+        Binding("r", "refresh_subscription", "Refresh"),
+        Binding("q", "quit", "Quit"),
+        Binding("escape", "escape", "Back", priority=True),
+    ]
+
+    def __init__(self, paths, settings):
+        # Textual consults NO_COLOR when creating its render filters.
+        previous_color = os.environ.get("NO_COLOR")
+        if not settings.colors:
+            os.environ["NO_COLOR"] = "1"
+        try:
+            super().__init__(ansi_color=True if not settings.colors or previous_color is not None else None)
+        finally:
+            if previous_color is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = previous_color
+        self.paths = paths
+        self.settings = settings
+        self.palette = DEFAULT_PALETTE | (settings.palette or {})
+        self.profiles = {}
+        self.subscriptions = set()
+        self.collapsed = set()
+        self.probes = {}
+        self.jobs = {}
+        self.search_before = ""
+        self.filter_text = ""
+        self.service = "Checking…"
+        self.current_ip = "Checking…" if settings.ip_url else "—"
+        self.system_probe = None
+        self.live_proxy = {}
+        self.search_open = False
+        self.applying = False
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="overview")
+        yield Input(placeholder="Filter by name, ID, endpoint, or subscription", id="search")
+        yield DataTable(id="profiles", cursor_type="row", zebra_stripes=True)
+        yield Static(id="notice", markup=False)
+        yield Static(id="keys", markup=False)
+
+    @property
+    def table(self):
+        return self.query_one("#profiles", DataTable)
+
+    def on_mount(self):
+        self.table.add_column("Profile", key="name")
+        self.table.add_column("Protocol", key="type")
+        self.table.add_column("Ping", key="ping")
+        self.table.focus()
+        self.reload_profiles()
+        self.render_overview()
+        self.start_job("status", "", self.system_status)
+        if self.settings.ip_url:
+            self.start_job("ip", "", lambda: runtime.public_ip(self.settings.ip_url))
+
+    def style(self, text, kind="accent"):
+        return Text(text, style=f"bold {self.palette[kind]}" if not self.no_color else "bold")
+
+    def render_overview(self):
+        installed = self.installed_profile()
+        endpoint = self.live_proxy
+        name = installed.label if installed else endpoint.get("server", "—")
+        status = self.service.capitalize()
+        if self.system_probe is not None:
+            status += " · HTTPS OK" if self.system_probe.ok else " · HTTPS failed"
+        kind = "pending" if self.system_probe is None else "success" if self.system_probe.ok else "error"
+        lines = Text()
+        icon = "󰖂 " if self.settings.nerd_icons else ""
+        for label, value in (
+            ("Status", status),
+            ("IP", self.current_ip),
+            ("Ping", latency(self.system_probe)),
+            ("Config", name),
+        ):
+            lines.append(f"{icon if label == 'Status' else ''}{label:7} ")
+            lines.append_text(self.style(value, kind if label == "Status" else "accent"))
+            lines.append("\n")
+        lines.rstrip()
+        self.query_one("#overview", Static).update(lines)
+
+    def installed_profile(self):
+        matches = [item for item in self.profiles.values() if same_outbound(item.proxy, self.live_proxy)]
+        return matches[0] if len(matches) == 1 else None
+
+    def selected(self):
+        if not self.table.row_count:
+            return ""
+        return self.table.coordinate_to_cell_key(self.table.cursor_coordinate).row_key.value
+
+    def reload_profiles(self):
+        try:
+            self.subscriptions = set(self.paths.subscriptions())
+            self.profiles = {
+                identifier: Profile(identifier, label or identifier, config)
+                for identifier, label, config in self.paths.profiles()
+            }
+        except (OSError, ValueError, KeyError) as error:
+            self.notice(f"Could not load profiles: {error}")
+        self.probes = {key: value for key, value in self.probes.items() if key in self.profiles}
+        self.render_profiles()
+        self.render_overview()
+
+    def render_profiles(self, target=None):
+        target = target or self.selected()
+        previous = self.table.cursor_row
+        self.table.clear()
+        groups = {key: [] for key in sorted(self.subscriptions)}
+        query = self.filter_text.casefold()
+        for item in self.profiles.values():
+            proxy = item.proxy
+            searchable = f"{item.identifier} {item.label} {proxy.get('server', '')}"
+            if query in searchable.casefold():
+                groups.setdefault(item.group, []).append(item)
+        active = self.installed_profile() if self.service == "active" else None
+        visible = []
+        for group, profiles in sorted(groups.items()):
+            if query and not profiles:
+                continue
+            key = "group:" + group
+            is_open = group not in self.collapsed or bool(query)
+            icon = (
+                (" " if is_open else " ") if self.settings.nerd_icons else ("[-] " if is_open else "[+] ")
+            )
+            refreshing = ("sync", group) in self.jobs.values()
+            title = group or "Local profiles"
+            self.table.add_row(self.style(icon + title), "", "Refreshing…" if refreshing else "", key=key)
+            visible.append(key)
+            if not is_open:
+                continue
+            for item in profiles:
+                name = "  " + item.label
+                if active == item:
+                    name += " · active"
+                pending = ("ping", item.identifier) in self.jobs.values()
+                result = self.probes.get(item.identifier)
+                ping = self.style("Testing…", "pending") if pending else Text(latency(result))
+                if result is not None and not pending:
+                    ping = self.style(latency(result), "success" if result.ok else "error")
+                label = Text(name)
+                label.truncate(42, overflow="ellipsis")
+                self.table.add_row(label, item.proxy.get("type", "—"), ping, key=item.identifier)
+                visible.append(item.identifier)
+        if visible:
+            index = visible.index(target) if target in visible else min(previous, len(visible) - 1)
+            self.table.move_cursor(row=index, animate=False)
+        self.render_keys()
+
+    def render_keys(self):
+        key = self.selected()
+        keys = ["/ Search", "q / Esc Quit"]
+        if key in self.profiles:
+            keys = ["p Ping", "a Apply", *keys]
+        elif key.startswith("group:") and key[6:] in self.subscriptions:
+            keys = ["r Refresh", *keys]
+        self.query_one("#keys", Static).update("   ".join(keys))
+        if not self.table.row_count:
+            self.notice(
+                "No matching profiles."
+                if self.filter_text
+                else "No profiles. Add a subscription with the CLI."
+            )
+
+    def on_data_table_row_highlighted(self, _event):
+        self.render_keys()
+
+    def notice(self, message):
+        self.query_one("#notice", Static).update(Text(message.splitlines()[0] if message else ""))
+
+    def check_action(self, action, _parameters):
+        return not isinstance(self.screen, ApplyConfirm) and (not self.search_open or action == "escape")
+
+    def action_move(self, delta):
+        if self.table.row_count:
+            self.table.move_cursor(row=max(0, min(self.table.row_count - 1, self.table.cursor_row + delta)))
+
+    def action_collapse(self):
+        key = self.selected()
+        if key.startswith("group:"):
+            self.collapsed.add(key[6:])
+            self.render_profiles()
+        elif key in self.profiles:
+            self.render_profiles("group:" + self.profiles[key].group)
+
+    def action_expand(self):
+        key = self.selected()
+        if key.startswith("group:"):
+            self.collapsed.discard(key[6:])
+            self.render_profiles()
+
+    def action_toggle_group(self):
+        key = self.selected()
+        if key.startswith("group:") and key[6:] in self.collapsed:
+            self.action_expand()
+        else:
+            if key.startswith("group:"):
+                self.action_collapse()
+
+    def action_search(self):
+        self.search_open = True
+        self.search_before = self.filter_text
+        field = self.query_one("#search", Input)
+        field.add_class("visible")
+        field.value = self.filter_text
+        field.focus()
+
+    def close_search(self):
+        self.search_open = False
+        self.query_one("#search", Input).remove_class("visible")
+        self.table.focus()
+
+    def action_escape(self):
+        if self.search_open:
+            self.filter_text = self.search_before
+            self.close_search()
+            self.render_profiles()
+        else:
+            self.exit()
+
+    def on_input_changed(self, event: Input.Changed):
+        if self.search_open:
+            self.filter_text = event.value
+            self.render_profiles()
+
+    def on_input_submitted(self, _event):
+        self.close_search()
+
+    def start_job(self, operation, key, func):
+        if (operation, key) in self.jobs.values():
+            return
+        self.jobs[self.run_worker(func, name=operation, thread=True, exit_on_error=False)] = (operation, key)
+
+    def system_status(self):
+        state = runtime.service_state()
+        proxy = active_outbound()
+        return state, proxy, runtime.timed_probe()
+
+    def action_ping(self):
+        key = self.selected()
+        if key in self.profiles:
+            profile = self.profiles[key]
+            self.start_job("ping", key, lambda: runtime.timed_socks_probe(profile.config))
+            self.render_profiles()
+
+    def action_refresh_subscription(self):
+        key = self.selected()
+        if not key.startswith("group:") or key[6:] not in self.subscriptions:
+            return
+        group = key[6:]
+
+        def refresh():
+            messages = []
+            sync(self.paths, group, None, report=lambda message, error=False: messages.append(message))
+            return messages
+
+        self.start_job("sync", group, refresh)
+        self.render_profiles()
+
+    def action_apply_profile(self):
+        key = self.selected()
+        if key not in self.profiles or self.applying:
+            return
+        self.push_screen(
+            ApplyConfirm(self.profiles[key].label), lambda confirmed: self.begin_apply(key, confirmed)
+        )
+
+    def begin_apply(self, key, confirmed):
+        if confirmed:
+            self.applying = True
+            self.notice(f"Checking {key}…")
+            self.start_job("apply", key, lambda: prepare_apply(self.paths, key))
+
+    def complete_apply(self, key, payload):
+        try:
+            if payload is None:
+                self.notice("Already applied · HTTPS OK")
+                return
+            with self.suspend():
+                status = finish_apply(self.paths, key, payload)
+            self.notice("Applied · HTTPS OK" if status == 0 else "Apply failed or was cancelled.")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.notice(f"Apply failed: {error}")
+        finally:
+            self.applying = False
+            self.start_job("status", "", self.system_status)
+            if self.settings.ip_url:
+                self.start_job("ip", "", lambda: runtime.public_ip(self.settings.ip_url))
+
+    def on_worker_state_changed(self, event: Worker.StateChanged):
+        if event.worker not in self.jobs or event.state not in {WorkerState.SUCCESS, WorkerState.ERROR}:
+            return
+        operation, key = self.jobs.pop(event.worker)
+        if event.state == WorkerState.ERROR:
+            self.notice(f"{operation.capitalize()} failed: {event.worker.error}")
+            if operation == "ping":
+                self.probes[key] = runtime.ProbeResult("error")
+            if operation == "status":
+                self.service = "Unavailable"
+            if operation == "ip":
+                self.current_ip = "Unavailable"
+            if operation == "apply":
+                self.applying = False
+        else:
+            result = event.worker.result
+            if operation == "status":
+                self.service, self.live_proxy, self.system_probe = result
+            elif operation == "ip":
+                self.current_ip = result or "Unavailable"
+            elif operation == "ping":
+                self.probes[key] = result
+                if not result.ok and self.service == "active":
+                    self.notice("The active system TUN may have intercepted the SOCKS test.")
+            elif operation == "sync":
+                self.reload_profiles()
+                if result:
+                    self.notice(result[-1])
+            elif operation == "apply":
+                self.complete_apply(key, result)
+        self.render_profiles()
+        self.render_overview()
+
+
+def run(paths):
+    SignBoxApp(paths, Settings.load(paths)).run()

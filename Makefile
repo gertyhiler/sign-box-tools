@@ -20,7 +20,7 @@ test: ## Run tests against an isolated filesystem and fake service
 	uv run --locked python -m unittest discover -s tests -v
 verify: check test ## Run static checks and tests
 build: ## Build the single-file executable for the current platform
-	uv run --locked pyinstaller --noconfirm --onefile --name signboxtools --paths src --copy-metadata sign-box \
+	uv run --locked pyinstaller --noconfirm --onefile --name signboxtools --paths src --copy-metadata sign-box --collect-data textual \
 		--add-data 'src/sign_box/base.example.json:sign_box' --add-data 'src/sign_box/service.py:sign_box' \
 		src/sign_box/__main__.py
 install: build ## Install the executable and Fish completion for this user

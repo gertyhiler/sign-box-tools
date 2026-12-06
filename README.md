@@ -15,6 +15,46 @@ signboxtools --help
 
 The executable defaults to `~/.local/bin/signboxtools`. Fish loads completions from its user completion directory. The build bundles Python for regular CLI commands.
 
+## Terminal UI
+
+Run `signboxtools` in an interactive terminal to open the full-screen interface.
+The header shows the service state, public exit IP, HTTPS latency, and active
+configuration. Entries are grouped by subscription, with manual profiles grouped
+under Local profiles. Without an interactive terminal, the command prints help.
+
+| Key | Action |
+| --- | --- |
+| `j` / `↓`, `k` / `↑` | Select a row |
+| `h` / `←`, `l` / `→` | Collapse or expand the group. From a profile, `h` returns to its group |
+| `p` | Measure HTTPS time to first byte through the selected profile |
+| `a` | Confirm and apply the selected profile |
+| `r` | Refresh the selected subscription |
+| `/` | Filter by name, ID, endpoint or subscription |
+| `q`, `Esc` | Exit from the main screen |
+
+The probe uses the same HTTPS endpoint as `status`. Results in the profile list
+are kept for the current session. The active system TUN may affect SOCKS results.
+During apply the normal terminal is available for sudo. The existing rollback
+restores the previous config and service state if switching fails.
+
+Optional settings in `~/.config/sign-box/tui.toml` (the usual XDG config path):
+
+```toml
+colors = true
+nerd_icons = true
+ip_url = "https://api.ipify.org/"
+
+[palette]
+accent = "#89b4fa"
+success = "#a6e3a1"
+error = "#f38ba8"
+pending = "#f9e2af"
+```
+
+Use `false` to turn colors or icons off independently. Set `ip_url = ""` to
+disable the public IP request. An HTTPS IP endpoint should return plain IPv4 or
+IPv6 text. Nerd icons use the font selected in your terminal.
+
 ## Profiles and subscriptions
 
 ```bash

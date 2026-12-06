@@ -26,8 +26,8 @@ function __signboxtools_sync_from
 end
 
 complete -c signboxtools -f
-complete -c signboxtools -n '__signboxtools_after' -s h -l help -d 'Показать справку'
-complete -c signboxtools -n '__signboxtools_after' -a help -d 'Показать справку'
+complete -c signboxtools -n '__signboxtools_after' -s h -l help -d 'Справка (без команды открывается TUI)'
+complete -c signboxtools -n '__signboxtools_after' -a help -d 'Справка (без команды открывается TUI)'
 complete -c signboxtools -n '__signboxtools_after' -a list -d 'Список профилей'
 complete -c signboxtools -n '__signboxtools_after' -a status -d 'Состояние туннеля и HTTPS'
 complete -c signboxtools -n '__signboxtools_after' -a test -d 'Проверить профиль через SOCKS'

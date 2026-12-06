@@ -17,7 +17,9 @@ from sign_box.service import stat_guard
 from sign_box.storage import URL, Paths, atomic_write, json_bytes, read_json, validate_name
 from sign_box.subscriptions import LIMIT, catalog
 
-HELP = """Examples:
+HELP = """Run without arguments in a terminal to open the interactive TUI.
+
+Examples:
   signboxtools subscription add provider
   signboxtools sync provider
   signboxtools list "example city"
@@ -130,7 +132,11 @@ def read_feed(url, source):
     return result.stdout
 
 
-def sync(paths, name, source):
+def report(message, error=False):
+    print(message, file=sys.stderr if error else sys.stdout)
+
+
+def sync(paths, name, source, report=report):
     result = 0
     if name:
         validate_name(name)
@@ -153,9 +159,9 @@ def sync(paths, name, source):
                 except ValueError:
                     raise ValueError("No readable Hysteria2 or VLESS TCP profiles.") from None
                 atomic_write(paths.catalogs / f"{key}.json", json_bytes(profiles))
-                print(f"{key}: {len(profiles)} profile(s), {skipped} skipped")
+                report(f"{key}: {len(profiles)} profile(s), {skipped} skipped")
             except (ValueError, OSError, subprocess.SubprocessError) as error:
-                print(f"{key}: {error}", file=sys.stderr)
+                report(f"{key}: {error}", error=True)
                 result = 1
     return result
 
@@ -170,25 +176,24 @@ def test_profile(identifier, profile):
     return False
 
 
-def build_or_apply(paths, command, identifier):
+def compile_profile(paths, profile):
+    with tempfile.TemporaryDirectory(prefix="sign-box-build-") as directory:
+        return runtime.compile_config(paths.base, profile, Path(directory))
+
+
+def prepare_apply(paths, identifier):
     profile = paths.profile(identifier)
     original = expected = None
-    if command == "apply":
-        try:
-            original = runtime.LIVE.read_bytes()
-        except PermissionError:
-            expected = {"stat": stat_guard(runtime.LIVE)}
-        except FileNotFoundError:
-            pass
-        else:
-            expected = {"sha256": hashlib.sha256(original).hexdigest()}
-    with tempfile.TemporaryDirectory(prefix="sign-box-build-") as directory:
-        config = runtime.compile_config(paths.base, profile, Path(directory))
-    if command == "build":
-        target = paths.cache / "generated" / f"{identifier}.json"
-        atomic_write(target, json_bytes(config))
-        print(target)
-        return 0
+    try:
+        original = runtime.LIVE.read_bytes()
+    except PermissionError:
+        expected = {"stat": stat_guard(runtime.LIVE)}
+    except FileNotFoundError:
+        pass
+    else:
+        expected = {"sha256": hashlib.sha256(original).hexdigest()}
+
+    config = compile_profile(paths, profile)
     if (
         original is not None
         and runtime.same_config(config, read_json(runtime.LIVE))
@@ -196,20 +201,25 @@ def build_or_apply(paths, command, identifier):
     ):
         if not runtime.probe():
             raise ValueError("Profile is already applied, but system HTTPS failed.")
-        print(f"{identifier}: already applied; system HTTPS OK.")
-        return 0
-    if not test_profile(identifier, profile):
-        return 1
+        return None
+
+    if not runtime.socks_probe(profile):
+        message = "Profile failed the SOCKS/HTTPS check."
+        if runtime.service_state() == "active":
+            message += " The active system TUN may intercept this test."
+        raise ValueError(message)
+
     assets = {}
     config = runtime.rule_content(config, assets)
-    status = runtime.privileged(
-        "apply",
-        {
-            "expected": expected,
-            "config": config,
-            "assets": {key: base64.b64encode(data).decode() for key, data in assets.items()},
-        },
-    )
+    return {
+        "expected": expected,
+        "config": config,
+        "assets": {key: base64.b64encode(data).decode() for key, data in assets.items()},
+    }
+
+
+def finish_apply(paths, identifier, payload):
+    status = runtime.privileged("apply", payload)
     if status == 0:
         record = {"id": identifier, "at": datetime.now(UTC).isoformat()}
         try:
@@ -217,6 +227,20 @@ def build_or_apply(paths, command, identifier):
         except OSError:
             print("Profile applied. Could not save local history.", file=sys.stderr)
     return status
+
+
+def build_or_apply(paths, command, identifier):
+    if command == "build":
+        config = compile_profile(paths, paths.profile(identifier))
+        target = paths.cache / "generated" / f"{identifier}.json"
+        atomic_write(target, json_bytes(config))
+        print(target)
+        return 0
+    payload = prepare_apply(paths, identifier)
+    if payload is None:
+        print(f"{identifier}: already applied; system HTTPS OK.")
+        return 0
+    return finish_apply(paths, identifier, payload)
 
 
 def dispatch(parser, args, paths):
@@ -278,6 +302,11 @@ def main(argv=None):
         if argv == ["__profile-rows"]:
             for row in rows(paths):
                 print("\t".join(row))
+            return 0
+        if not argv and sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") != "dumb":
+            from sign_box.tui import run
+
+            run(paths)
             return 0
         parser = arguments()
         return dispatch(parser, parser.parse_args(argv), paths)

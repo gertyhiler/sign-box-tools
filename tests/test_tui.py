@@ -1,0 +1,101 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from textual.widgets import Input, Static
+
+from sign_box import runtime
+from sign_box.storage import Paths, atomic_write, json_bytes
+from sign_box.tui import ApplyConfirm, Settings, SignBoxApp
+
+
+class TerminalTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.paths = Paths(root / "config", root / "cache", root / "state")
+        self.paths.update_subscription("provider", "https://example.com/feed")
+        self.first = "provider/f00000000001"
+        self.second = "provider/f00000000002"
+        proxy = {"type": "vless", "tag": "proxy", "server": "example.com", "server_port": 443}
+        atomic_write(
+            self.paths.catalogs / "provider.json",
+            json_bytes(
+                {
+                    self.first.split("/")[1]: {"label": "Vilnius", "config": {"outbounds": [proxy]}},
+                    self.second.split("/")[1]: {
+                        "label": "Warsaw",
+                        "config": {"outbounds": [proxy | {"server": "example.net"}]},
+                    },
+                }
+            ),
+        )
+        self.app = SignBoxApp(self.paths, Settings(colors=False, nerd_icons=False, ip_url=""))
+        manager = patch.object(
+            self.app,
+            "system_status",
+            return_value=(
+                "active",
+                proxy,
+                runtime.ProbeResult("ok", 120),
+            ),
+        )
+        manager.start()
+        self.addCleanup(manager.stop)
+
+    async def test_navigation_search_and_ping(self):
+        with patch("sign_box.tui.runtime.timed_socks_probe", return_value=runtime.ProbeResult("ok", 46)):
+            async with self.app.run_test(size=(100, 26)) as pilot:
+                await pilot.pause()
+                self.assertEqual(self.app.selected(), "group:provider")
+                self.assertTrue(self.app.no_color)
+                self.assertIn("[-]", self.app.table.get_row("group:provider")[0].plain)
+                self.assertIn("active", self.app.table.get_row(self.first)[0].plain)
+                await pilot.press("left")
+                self.assertEqual(self.app.table.row_count, 1)
+                await pilot.press("l", "down", "p")
+                await pilot.pause()
+                self.assertEqual(self.app.table.get_cell(self.first, "ping").plain, "46 ms")
+                await pilot.press("/", "w", "a", "r")
+                self.assertEqual(self.app.query_one("#search", Input).value, "war")
+                self.assertEqual(self.app.table.row_count, 2)
+                await pilot.press("enter", "j")
+                self.assertEqual(self.app.selected(), self.second)
+                await pilot.press("escape")
+
+    async def test_refresh_and_apply_confirmation(self):
+        with (
+            patch("sign_box.tui.sync") as refresh,
+            patch("sign_box.tui.prepare_apply", return_value={"fake": True}) as prepare,
+            patch("sign_box.tui.finish_apply", return_value=0) as finish,
+            patch.object(self.app, "suspend") as suspend,
+        ):
+            async with self.app.run_test() as pilot:
+                await pilot.press("r")
+                await pilot.pause()
+                self.assertEqual(refresh.call_args.args[:3], (self.paths, "provider", None))
+                await pilot.press("j", "a")
+                self.assertIsInstance(self.app.screen, ApplyConfirm)
+                await pilot.press("escape")
+                self.assertNotIsInstance(self.app.screen, ApplyConfirm)
+                prepare.assert_not_called()
+                await pilot.press("a", "y")
+                await pilot.pause()
+                prepare.assert_called_once_with(self.paths, self.first)
+                finish.assert_called_once_with(self.paths, self.first, {"fake": True})
+                suspend.assert_called_once()
+                self.assertIn("Applied", str(self.app.query_one("#notice", Static).content))
+
+    def test_xdg_settings(self):
+        self.assertTrue(Settings.load(self.paths).nerd_icons)
+        atomic_write(
+            self.paths.config / "tui.toml",
+            b'colors = false\nnerd_icons = false\nip_url = ""\n[palette]\naccent = "#abc123"\n',
+        )
+        settings = Settings.load(self.paths)
+        self.assertFalse(settings.colors)
+        self.assertFalse(settings.nerd_icons)
+        self.assertEqual(settings.ip_url, "")
+        self.assertEqual(settings.palette, {"accent": "#abc123"})
