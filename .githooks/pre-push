@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 scripts/checks/outgoing.py --check scripts/checks/check_outgoing.py "$@"

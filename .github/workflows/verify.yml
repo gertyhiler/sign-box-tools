@@ -1,0 +1,36 @@
+name: Verify and build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install integration tools
+        shell: bash
+        run: |
+          version=1.13.12
+          asset="sing-box-${version}-linux-amd64"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/SagerNet/sing-box/releases/download/v${version}/${asset}.tar.gz" \
+            --output "$RUNNER_TEMP/sing-box.tar.gz"
+          printf '%s  %s\n' \
+            '1540533adb3df24f5ad5f14b5c7ca3dbc2401b10a1c1eb278fcadcada47ec6c4' \
+            "$RUNNER_TEMP/sing-box.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/sing-box.tar.gz" -C "$RUNNER_TEMP" "${asset}/sing-box"
+          echo "$RUNNER_TEMP/$asset" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y fish
+      - run: make setup
+      - run: sing-box version && fish --version
+      - run: make doctor
+      - run: make verify
+      - run: make build
+      - run: dist/signboxtools --version && dist/signboxtools --help

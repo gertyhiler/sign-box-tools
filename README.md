@@ -1,6 +1,6 @@
 # signboxtools
 
-Python CLI for managing sing-box profiles and subscriptions on Linux and WSL with systemd. Licensed under MIT.
+A Python CLI and terminal UI for managing sing-box profiles, subscriptions, routing groups and IPv4 diagnostics on Linux and WSL with systemd. Licensed under MIT.
 
 ## Install
 
@@ -29,7 +29,7 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `p` | Measure HTTPS time to first byte through the selected profile |
 | `i` | Check IPv4 for the selected profile, or the current system route on a group row |
 | `a` | Open the menu to add a subscription or a profile link |
-| `Enter` | Confirm applying a profile or toggle a subscription group |
+| `Enter` | Open the apply confirmation for a profile or toggle a subscription group |
 | `r` | Refresh the selected subscription |
 | `t` | Toggle routing groups and apply them with the installed VPN |
 | `s` | Stop the running service or start it with the installed profile (sudo) |
@@ -173,9 +173,9 @@ insertion entry at the matching position. Custom base files are user-managed.
 
 | Default path | Contents |
 | --- | --- |
-| `~/.config/sign-box` | Optional `base.json`, `profiles/*.json`, `routing/*.json`, rules, and `subscriptions.conf` |
+| `~/.config/sign-box` | Optional `base.json`, `profiles/*.json`, `routing/*.json`, rules, `subscriptions.conf`, `ip-check.toml` and `tui.toml` |
 | `~/.cache/sign-box` | Downloaded catalogs, routing snapshots and exported JSON configs |
-| `~/.local/state/sign-box` | User lock, last successful apply and private probe relay credentials |
+| `~/.local/state/sign-box` | Enabled routing groups, last successful apply, locks and private probe relay credentials |
 | `/etc/sing-box/config.json` | Installed system config |
 | `/etc/sing-box/00-signboxtools-probe.json` | Optional service-only probe relay fragment |
 | `/var/lib/sign-box/rules` | Root-owned copies of local rule sets, with private sets readable by the service group |
@@ -185,4 +185,18 @@ The user directories retain the sign-box name from earlier versions and follow t
 
 Keep environment-specific base files and rules in a private configuration repository. Keep subscription URLs, profile credentials, and downloaded catalogs out of Git. The installed sing-box service must read `/etc/sing-box/config.json` and have the permissions required for TUN.
 
-`make help` lists development targets. Tests use temporary directories and a fake service. `make uninstall` removes the executable and Fish completion while preserving user data.
+`make uninstall` removes the executable and Fish completion while preserving user data.
+
+## Development
+
+Run `make setup` to synchronize dependencies and enable Git hooks, then
+`make doctor` and `make verify`. See `make help` for every target and the
+[WSL runbook](docs/runbooks/wsl.md) for staging a Linux build.
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Coding standards](docs/CODING_STANDARDS.md)
+- [Testing](docs/TESTING.md)
+- [Delivery](docs/workflows/delivery.md)
+- [Agent instructions](AGENTS.md)
+
+The development workflow follows [project-harness](https://github.com/gertyhiler/project-harness).

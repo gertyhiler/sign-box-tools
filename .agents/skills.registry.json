@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "categories": {
+    "processes": {
+      "description": "Project workflows"
+    }
+  },
+  "sources": {
+    "personal": {
+      "type": "git",
+      "url": "https://github.com/gertyhiler/skills.git",
+      "ref": "main"
+    },
+    "matt-pocock": {
+      "type": "git",
+      "url": "https://github.com/mattpocock/skills.git",
+      "ref": "main"
+    }
+  },
+  "agents": {
+    "codex": {
+      "transport": "direct"
+    }
+  },
+  "skills": {
+    "setup-workflows": {
+      "categoryId": "processes",
+      "source": {
+        "id": "personal",
+        "path": "skills/setup-workflows",
+        "revision": "1a0b15b07ba66fbc4a580898ecfb6ce2ce388494"
+      },
+      "hashes": {
+        "payload": "sha256:83102c16d5c4c4f5243b89c8502bb693f49874afe9cac06fcc4b91557cd608a8",
+        "metadata": "sha256:8694d1d7edffea315c8c05a9085ef5671e8b21f367b9df4b7f878d1670e31204"
+      }
+    },
+    "verify-changes": {
+      "categoryId": "processes",
+      "source": {
+        "id": "personal",
+        "path": "skills/verify-changes",
+        "revision": "1a0b15b07ba66fbc4a580898ecfb6ce2ce388494"
+      },
+      "hashes": {
+        "payload": "sha256:0753fb51ab15f5a82df9de12f492fd7623df286461f7367f2e6e212182a2ec03",
+        "metadata": null
+      }
+    },
+    "clean-worktrees": {
+      "source": {
+        "id": "personal",
+        "path": "skills/clean-worktrees",
+        "revision": "1a0b15b07ba66fbc4a580898ecfb6ce2ce388494"
+      },
+      "hashes": {
+        "payload": "sha256:79aaeddc0aff08d0c0b5da4a087c87a54fc39939578ccacfdce277fd4bfe4c88",
+        "metadata": "sha256:a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94"
+      }
+    },
+    "review": {
+      "categoryId": "processes",
+      "source": {
+        "id": "personal",
+        "path": "skills/review",
+        "revision": "1a0b15b07ba66fbc4a580898ecfb6ce2ce388494"
+      },
+      "hashes": {
+        "payload": "sha256:60cad493265177c6be1245d3517cb3f6cbdd78d3e5c6bebc62ce122db14eb7b9",
+        "metadata": "sha256:3a8c1e5f8427ac7d596945202879ba9d9477dcf4431267b04a089a3e5f512c24"
+      }
+    },
+    "code-review": {
+      "source": {
+        "id": "matt-pocock",
+        "path": "skills/engineering/code-review",
+        "revision": "6f7f7831a625f040a8e06a0e7954826b87ce775a"
+      },
+      "hashes": {
+        "payload": "sha256:287073c3193749876587f2b04063c7de816323cab1122c8ad84ecd5583eaeb74",
+        "metadata": "sha256:8229ca854e11dc8e6aef2131ee03f31fb1561cf905fab9ccc325180cf3331352"
+      }
+    }
+  }
+}

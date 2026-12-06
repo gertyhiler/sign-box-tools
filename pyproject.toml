@@ -23,3 +23,4 @@ packages = ["src/sign_box"]
 
 [tool.ruff]
 line-length = 110
+extend-exclude = [".agents/skills"]
