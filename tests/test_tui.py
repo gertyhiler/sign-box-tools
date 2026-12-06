@@ -8,7 +8,7 @@ from textual.widgets import Input, Static
 from sign_box import runtime
 from sign_box.cli import VERSION
 from sign_box.storage import Paths, atomic_write, json_bytes
-from sign_box.tui import AddChoice, AddLink, ApplyConfirm, ChoiceDialog, Settings, SignBoxApp
+from sign_box.tui import AddChoice, AddLink, ApplyConfirm, RoutingChoice, Settings, SignBoxApp
 
 
 class TerminalTests(unittest.IsolatedAsyncioTestCase):
@@ -156,12 +156,12 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
         ):
             async with self.app.run_test() as pilot:
                 await pilot.press("t")
-                self.assertIsInstance(self.app.screen, ChoiceDialog)
-                await pilot.press("j", "enter")
+                self.assertIsInstance(self.app.screen, RoutingChoice)
+                await pilot.press("space", "j", "enter", "a")
                 self.assertIsInstance(self.app.screen, ApplyConfirm)
                 await pilot.press("y")
                 await pilot.pause()
-                prepare.assert_called_once_with(self.paths, None, "work")
+                prepare.assert_called_once_with(self.paths, None, ("udp-direct", "work"))
                 finish.assert_called_once_with(self.paths, None, {"fake": True})
 
     def test_xdg_settings(self):

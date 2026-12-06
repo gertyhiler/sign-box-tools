@@ -13,6 +13,10 @@ function __signboxtools_subscriptions
     command signboxtools subscription list
 end
 
+function __signboxtools_routing_groups
+    command signboxtools routing list
+end
+
 function __signboxtools_profiles
     command signboxtools __profile-rows |
         awk -F '\t' '{ description = ($4 == "" ? $2 " " $3 : $4); print $1 "\t" description }'
@@ -41,19 +45,21 @@ complete -c signboxtools -n '__signboxtools_after' -a subscription -d 'Упра�
 complete -c signboxtools -n '__signboxtools_after' -a sync -d 'Обновить подписки'
 complete -c signboxtools -n '__signboxtools_after' -a routing -d 'Профили маршрутизации'
 
-complete -c signboxtools -n '__signboxtools_after routing' -a list -d 'Имена профилей маршрутизации'
+complete -c signboxtools -n '__signboxtools_after routing' -a list -d 'Состояние групп'
 complete -c signboxtools -n '__signboxtools_after routing' -a show -d 'Порядок и версии правил'
 complete -c signboxtools -n '__signboxtools_after routing' -a refresh -d 'Обновить публичные наборы'
 complete -c signboxtools -n '__signboxtools_after routing' -a check -d 'Проверить конфиг без sudo'
 complete -c signboxtools -n '__signboxtools_after routing' -a apply -d 'Применить маршрутизацию'
-complete -c signboxtools -n '__signboxtools_after routing show; or __signboxtools_after routing refresh; or __signboxtools_after routing check; or __signboxtools_after routing apply' -a '(command signboxtools routing list)'
+complete -c signboxtools -n '__signboxtools_after routing' -a enable -d 'Включить группу'
+complete -c signboxtools -n '__signboxtools_after routing' -a disable -d 'Выключить группу'
+complete -c signboxtools -n '__signboxtools_after routing show; or __signboxtools_after routing refresh; or __signboxtools_after routing check; or __signboxtools_after routing apply; or __signboxtools_after routing enable; or __signboxtools_after routing disable' -a '(__signboxtools_routing_groups)'
 
 function __signboxtools_routing_option
     set -l words (commandline -opc)
     contains -- "$words[2]" apply build
 end
 
-complete -c signboxtools -n __signboxtools_routing_option -l routing -r -a '(command signboxtools routing list)' -d 'Профиль маршрутизации'
+complete -c signboxtools -n __signboxtools_routing_option -l routing -r -a '(__signboxtools_routing_groups)' -d 'Дополнительная группа маршрутизации'
 complete -c signboxtools -n 'set -l words (commandline -opc); test "$words[2] $words[3]" = "routing check"' -l vpn -r -a '(__signboxtools_profiles)' -d 'VPN-профиль для проверки'
 
 complete -c signboxtools -n '__signboxtools_after subscription' -a list -d 'Имена подписок'

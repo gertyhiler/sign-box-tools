@@ -9,6 +9,8 @@ from sign_box.service import PRIVATE_RULE_TAG
 from sign_box.storage import NAME, URL, atomic_write, json_bytes, read_json, validate_name
 
 BASE = "base"
+UDP_DIRECT = "udp-direct"
+INSERT_GROUPS = {"signboxtools": "routing-groups"}
 LIMIT = 16 * 1024 * 1024
 FORMATS = {".json": "source", ".srs": "binary"}
 
@@ -19,27 +21,51 @@ def digest(content):
 
 def names(paths):
     directory = paths.config / "routing"
-    return [
-        BASE,
-        *sorted(p.stem for p in directory.glob("*.json") if p.stem != BASE and NAME.fullmatch(p.stem)),
-    ]
+    return sorted(
+        {UDP_DIRECT} | {p.stem for p in directory.glob("*.json") if p.stem != BASE and NAME.fullmatch(p.stem)}
+    )
 
 
 def active(paths, installed, stamp=None):
     if installed is not None or stamp is not None:
         try:
             record = read_json(paths.state / "last-applied.json")
-            name = record.get("routing", BASE)
             matches = (
                 record.get("sha256") == digest(installed)
                 if installed is not None
                 else record.get("stat") == stamp
             )
-            if matches and isinstance(name, str) and NAME.fullmatch(name):
-                return name
+            if matches:
+                groups = record.get("routing", [])
+                if isinstance(groups, str):
+                    groups = [] if groups == BASE else [groups]
+                return group_names(groups)
         except (OSError, ValueError, AttributeError):
             pass
-    return BASE
+    return ()
+
+
+def group_names(groups):
+    if not isinstance(groups, list) or any(
+        not isinstance(name, str) or name == BASE or not NAME.fullmatch(name) for name in groups
+    ):
+        raise ValueError("Expected a list of routing group names.")
+    return tuple(sorted(set(groups)))
+
+
+def selected(paths, fallback):
+    try:
+        return group_names(read_json(paths.state / "enabled-routing.json"))
+    except FileNotFoundError:
+        return fallback
+
+
+def save_selection(paths, groups):
+    atomic_write(paths.state / "enabled-routing.json", json_bytes(sorted(set(groups))))
+
+
+def label(groups):
+    return ", ".join(groups) if groups else BASE
 
 
 @dataclass(frozen=True)
@@ -113,45 +139,31 @@ def private_content(rule):
     return data
 
 
-def system_rule(rule):
-    if rule.get("action") in {"sniff", "hijack-dns"}:
-        return True
-    return rule.get("ip_is_private") is True and rule.get("outbound") == "direct"
-
-
-def referenced_sets(value):
-    if isinstance(value, dict):
-        ref = value.get("rule_set")
-        if isinstance(ref, str):
-            yield ref
-        elif isinstance(ref, list):
-            yield from (item for item in ref if isinstance(item, str))
-        for item in value.values():
-            yield from referenced_sets(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from referenced_sets(item)
-
-
 @dataclass(frozen=True)
 class Profile:
     name: str
     cache: Path
     rules: tuple[RuleSet, ...]
+    priority: int
 
     @classmethod
     def load(cls, paths, name):
         validate_name(name)
         cache = paths.cache / "routing" / name
         if name == BASE:
-            return cls(name, cache, ())
+            raise ValueError("The base is always used. Enable or disable a routing group by name.")
+        if name == UDP_DIRECT:
+            return cls(name, cache, (), 10_000)
         file = paths.config / "routing" / f"{name}.json"
         try:
             config = read_json(file)
         except FileNotFoundError:
             raise ValueError(f"Unknown routing profile: {name}") from None
-        if not isinstance(config, dict) or set(config) - {"private", "rules"}:
-            raise ValueError(f"{name}: expected private and/or rules.")
+        if not isinstance(config, dict) or set(config) - {"private", "rules", "priority"}:
+            raise ValueError(f"{name}: expected private, rules or priority.")
+        priority = config.get("priority", 0 if "private" in config else 100)
+        if type(priority) is not int:
+            raise ValueError(f"{name}: priority must be an integer.")
         public = config.get("rules", [])
         if not isinstance(public, list):
             raise ValueError(f"{name}: rules must be a list.")  # noqa: TRY004
@@ -160,7 +172,7 @@ class Profile:
             rules.insert(0, parse_rule(config["private"], file.parent, private=True))
         if len({rule.tag for rule in rules}) != len(rules):
             raise ValueError(f"{name}: duplicate rule set tags.")
-        return cls(name, cache, tuple(rules))
+        return cls(name, cache, tuple(rules), priority)
 
     def snapshot(self, rule, data):
         if not data or len(data) > LIMIT:
@@ -209,21 +221,36 @@ class Profile:
             atomic_write(self.cache / "sources.json", json_bytes(manifest))
         return len(manifest)
 
-    def compose(self, config):
-        if self.name == BASE:
+
+def compose(config, profiles):
+    route = config.get("route")
+    if route is None:
+        if not profiles:
             return
         route = config.setdefault("route", {})
-        manifest = self.manifest()
-        definitions = route.pop("rule_set", [])
-        existing = {entry["tag"] for entry in definitions}
-        rules = []
-        for rule in self.rules:
-            if rule.tag in existing:
-                raise ValueError(f"Rule set tag already used by the base: {rule.tag}")
-            definitions.append(rule.definition(self.file(rule, manifest)))
-            rules.append(rule.rule())
-        infrastructure = [rule for rule in route.get("rules", []) if system_rule(rule)]
-        route["rules"] = infrastructure + rules
-        route["final"] = "proxy"
-        referenced = set(referenced_sets(config))
-        route["rule_set"] = [entry for entry in definitions if entry["tag"] in referenced]
+    base_rules = route.get("rules", [])
+    if base_rules.count(INSERT_GROUPS) > 1:
+        raise ValueError("The base must have at most one routing-groups insertion point.")
+    index = base_rules.index(INSERT_GROUPS) if INSERT_GROUPS in base_rules else len(base_rules)
+    rules = []
+    definitions = list(route.get("rule_set", []))
+    tags = {definition["tag"] for definition in definitions}
+    for profile in sorted(profiles, key=lambda group: (group.priority, group.name)):
+        manifest = profile.manifest()
+        for rule in profile.rules:
+            tag = (
+                PRIVATE_RULE_TAG
+                if rule.path is not None and PRIVATE_RULE_TAG not in tags
+                else f"{rule.tag}:{profile.name}"
+            )
+            if tag in tags:
+                raise ValueError(f"Duplicate rule set tag: {tag}")
+            tags.add(tag)
+            definitions.append(rule.definition(profile.file(rule, manifest)) | {"tag": tag})
+            rules.append(rule.rule() | {"rule_set": tag})
+        if profile.name == UDP_DIRECT:
+            rules.append({"network": "udp", "action": "route", "outbound": "direct"})
+    if "rules" in route or rules:
+        route["rules"] = base_rules[:index] + rules + base_rules[index + 1 :]
+    if definitions:
+        route["rule_set"] = definitions

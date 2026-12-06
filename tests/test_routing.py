@@ -48,10 +48,14 @@ class RoutingTests(unittest.TestCase):
     def refresh(self):
         self.profile.refresh(lambda _: json_bytes(PUBLIC), lambda *_: None)
 
-    def test_private_first_and_legacy_base_unchanged(self):
+    def test_groups_use_the_base_insertion_point_and_keep_surrounding_rules(self):
         self.refresh()
         base = read_json(self.paths.base)
-        self.profile.compose(base)
+        tail = {"domain_suffix": ["fallback.example"], "outbound": "direct"}
+        base["route"]["rules"].append(tail)
+        base["route"]["final"] = "direct"
+        udp = routing.Profile.load(self.paths, routing.UDP_DIRECT)
+        routing.compose(base, [udp, self.profile])
         self.assertEqual(base["dns"], read_json(self.paths.base)["dns"])
         rules = base["route"]["rules"]
         self.assertEqual([item["action"] for item in rules[:2]], ["sniff", "hijack-dns"])
@@ -59,12 +63,16 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(
             rules[3], {"rule_set": service.PRIVATE_RULE_TAG, "action": "route", "outbound": "direct"}
         )
-        self.assertEqual(rules[4], {"rule_set": "sbt-routing-public", "action": "reject"})
+        self.assertEqual(rules[4], {"rule_set": "sbt-routing-public:work", "action": "reject"})
         self.assertEqual(rules[5]["outbound"], "proxy")
-        self.assertEqual(base["route"]["final"], "proxy")
+        self.assertEqual(rules[6]["network"], "udp")
+        self.assertEqual(rules[7], tail)
+        self.assertEqual(base["route"]["final"], "direct")
         legacy = read_json(self.paths.base)
-        routing.Profile.load(self.paths, "base").compose(legacy)
-        self.assertEqual(legacy, read_json(self.paths.base))
+        legacy["route"]["rules"].remove(routing.INSERT_GROUPS)
+        expected = json_bytes(legacy)
+        routing.compose(legacy, [])
+        self.assertEqual(json_bytes(legacy), expected)
 
     def test_failed_refresh_retains_all_cached_revisions(self):
         self.refresh()
@@ -79,7 +87,7 @@ class RoutingTests(unittest.TestCase):
             self.profile.refresh(download, lambda *_: None)
         self.assertEqual(self.profile.manifest(), original)
         config = {}
-        self.profile.compose(config)
+        routing.compose(config, [self.profile])
         self.assertEqual(read_json(Path(config["route"]["rule_set"][1]["path"])), PUBLIC)
 
     @unittest.skipUnless(shutil.which("sing-box"), "requires sing-box")
@@ -115,24 +123,32 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(command("routing", "refresh", "work"), 0)
             self.assertEqual(command("routing", "check", "work"), 0)
             self.assertEqual(command("routing", "show", "work"), 0)
-            self.assertIn("Default → proxy", output.getvalue())
+            self.assertIn("priority 0", output.getvalue())
             apply.assert_not_called()
             download.return_value = b"invalid rules"
             manifest = self.profile.manifest()
             with self.assertRaisesRegex(ValueError, "sbt-routing-public"):
                 command("routing", "refresh", "work")
             self.assertEqual(self.profile.manifest(), manifest)
-            self.assertEqual(command("routing", "apply", "work"), 0)
+            self.assertEqual(command("routing", "enable", "work"), 0)
+            self.assertEqual(command("routing", "enable", "udp-direct"), 0)
+            self.assertEqual(command("routing", "list"), 0)
+            self.assertIn("udp-direct\ton, pending", output.getvalue())
+            self.assertEqual(command("routing", "apply"), 0)
             installed = read_json(self.live)
             self.assertEqual(runtime.outbound(installed), PROXY)
             path = Path(installed["route"]["rule_set"][0]["path"])
             self.assertEqual(path.parent, self.rules / "private")
             self.assertEqual(path.stat().st_mode & 0o777, 0o640)
-            self.assertEqual(routing.active(self.paths, self.live.read_bytes()), "work")
-            self.assertEqual(command("routing", "apply", "work"), 0)
+            self.assertTrue(any(rule.get("network") == "udp" for rule in installed["route"]["rules"]))
+            self.assertEqual(routing.active(self.paths, self.live.read_bytes()), ("udp-direct", "work"))
+            self.assertEqual(command("routing", "apply"), 0)
             apply.assert_called_once()
             self.assertEqual(command("apply", "other"), 0)
             self.assertEqual(runtime.outbound(read_json(self.live))["server"], "other.example")
-            self.assertEqual(routing.active(self.paths, self.live.read_bytes()), "work")
-            self.assertEqual(command("routing", "apply", "base"), 0)
-            self.assertEqual(routing.active(self.paths, self.live.read_bytes()), "base")
+            self.assertEqual(routing.active(self.paths, self.live.read_bytes()), ("udp-direct", "work"))
+            self.assertEqual(command("routing", "disable", "udp-direct"), 0)
+            self.assertEqual(command("routing", "apply"), 0)
+            installed = read_json(self.live)
+            self.assertFalse(any(rule.get("network") == "udp" for rule in installed["route"]["rules"]))
+            self.assertEqual(routing.active(self.paths, self.live.read_bytes()), ("work",))

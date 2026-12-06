@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from sign_box import routing
 from sign_box.service import RELAY_TAG, relay_ready
 from sign_box.storage import atomic_write, json_bytes, read_json
 
@@ -118,19 +119,16 @@ def checked_sing_box(*arguments):
         raise ValueError(f"sing-box {arguments[0]} failed. Check the base, profile and rule files.")
 
 
-def compile_config(base, profile, work, routing_profile=None):
+def compile_config(base, profile, work, routing_profiles=()):
     config = read_json(base)
     for rule in config.get("route", {}).get("rule_set", []):
         if rule.get("type") == "local" and rule.get("path"):
             rule["path"] = str((base.parent / rule["path"]).resolve())
+    routing.compose(config, routing_profiles)
     base_file, profile_file, compiled = (work / name for name in ("base.json", "profile.json", "config.json"))
     base_file.write_bytes(json_bytes(config))
     profile_file.write_bytes(json_bytes(profile))
     checked_sing_box("merge", str(compiled), "-c", str(base_file), "-c", str(profile_file))
-    if routing_profile is not None:
-        config = read_json(compiled)
-        routing_profile.compose(config)
-        compiled.write_bytes(json_bytes(config))
     checked_sing_box("check", "-c", str(compiled))
     return read_json(compiled)
 

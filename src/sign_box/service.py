@@ -118,7 +118,7 @@ def materialize(config, assets):
         finally:
             os.umask(mask)
         target = rule_path(rule)
-        if rule.get("tag") == PRIVATE_RULE_TAG:
+        if private_rule(rule):
             owner = new_config_owner()
             target.parent.mkdir(mode=0o750, exist_ok=True)
             os.chown(target.parent, *owner)
@@ -129,8 +129,13 @@ def materialize(config, assets):
 
 
 def rule_path(rule):
-    directory = RULES / "private" if rule.get("tag") == PRIVATE_RULE_TAG else RULES
+    directory = RULES / "private" if private_rule(rule) else RULES
     return directory / rule["path"]
+
+
+def private_rule(rule):
+    tag = rule.get("tag", "")
+    return tag == PRIVATE_RULE_TAG or tag.startswith(PRIVATE_RULE_TAG + ":")
 
 
 def render_installed(config):

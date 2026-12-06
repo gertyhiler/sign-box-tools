@@ -119,7 +119,8 @@ class ApplyConfirm(ModalScreen[bool]):
         self.dismiss(True)
 
 
-class ChoiceDialog(ModalScreen[str | None]):
+class ChoiceDialog(ModalScreen[str | tuple[str, ...] | None]):
+    hint = "Enter Select · Esc Cancel"
     BINDINGS: ClassVar = [
         Binding("escape", "cancel", "Cancel"),
         Binding("j", "move(1)", "Down"),
@@ -135,7 +136,7 @@ class ChoiceDialog(ModalScreen[str | None]):
         with Vertical(classes="dialog choice-dialog"):
             yield Static(self.title, classes="dialog-title")
             yield OptionList(*self.options, compact=True)
-            yield Static("Enter Select · Esc Cancel", classes="dialog-hint")
+            yield Static(self.hint, classes="dialog-hint")
 
     def on_mount(self):
         options = self.query_one(OptionList)
@@ -143,6 +144,9 @@ class ChoiceDialog(ModalScreen[str | None]):
         options.focus()
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected):
+        self.select_option(event)
+
+    def select_option(self, event: OptionList.OptionSelected):
         self.dismiss(event.option_id)
 
     def action_move(self, delta):
@@ -159,6 +163,32 @@ class ChoiceDialog(ModalScreen[str | None]):
 class AddChoice(ChoiceDialog):
     def __init__(self):
         super().__init__("Add", [Option("Subscription", id="sub"), Option("Config from link", id="config")])
+
+
+class RoutingChoice(ChoiceDialog):
+    hint = "Enter Toggle · a Apply · Esc Cancel"
+    BINDINGS: ClassVar = [
+        Binding("space", "toggle", "Toggle"),
+        Binding("a", "apply_groups", "Apply"),
+    ]
+
+    def __init__(self, names, selected):
+        self.selected = set(selected)
+        super().__init__("Routing groups", [Option(self.prompt(name), id=name) for name in names])
+
+    def prompt(self, name):
+        return Text(f"[{'x' if name in self.selected else ' '}] {name}")
+
+    def action_toggle(self):
+        self.query_one(OptionList).action_select()
+
+    def select_option(self, event: OptionList.OptionSelected):
+        name = event.option_id
+        self.selected.symmetric_difference_update({name})
+        event.option_list.replace_option_prompt(name, self.prompt(name))
+
+    def action_apply_groups(self):
+        self.dismiss(tuple(sorted(self.selected)))
 
 
 class AddLink(ModalScreen[str | None]):
@@ -249,6 +279,7 @@ class SignBoxApp(App):
         background: $surface;
     }
     .choice-dialog { width: 30; }
+    RoutingChoice .choice-dialog { width: 44; }
     .dialog-title { text-style: bold; }
     .dialog-hint { color: $text-muted; }
     .dialog OptionList, .dialog OptionList:focus {
@@ -543,7 +574,7 @@ class SignBoxApp(App):
                 del self.jobs[worker]
                 worker.cancel()
         self.system_probe = None
-        self.routing_name = current_routing(self.paths)
+        self.routing_name = routing.label(current_routing(self.paths))
         self.current_ip = "Checking…" if self.settings.ip_url else "—"
         self.render_overview()
         self.start_job("status", "", self.system_status)
@@ -609,32 +640,40 @@ class SignBoxApp(App):
     def action_choose_routing(self):
         if self.applying:
             return
-        options = [
-            Option(Text(f"{name} · active" if name == self.routing_name else name), id=name)
-            for name in routing.names(self.paths)
-        ]
-        self.push_screen(ChoiceDialog("Routing", options), self.confirm_routing)
-
-    def confirm_routing(self, name):
-        if name:
+        try:
+            selected = routing.selected(self.paths, current_routing(self.paths))
+            names = sorted(set(routing.names(self.paths)).union(selected))
             self.push_screen(
-                ApplyConfirm(f"routing {name}"),
-                lambda confirmed: self.begin_apply(name, confirmed, "routing"),
+                RoutingChoice(names, selected), lambda groups: self.confirm_routing(selected, groups)
+            )
+        except (OSError, ValueError) as error:
+            self.notice(f"Routing failed: {error}")
+
+    def confirm_routing(self, previous, groups):
+        if groups is not None:
+            self.push_screen(
+                ApplyConfirm(f"routing groups: {routing.label(groups)}"),
+                lambda confirmed: self.apply_routing(previous, groups) if confirmed else None,
             )
 
-    def begin_apply(self, key, confirmed, operation="apply"):
+    def apply_routing(self, previous, groups):
+        try:
+            with self.paths.lock("routing-selection"):
+                if routing.selected(self.paths, current_routing(self.paths)) != previous:
+                    raise ValueError("Routing selection changed. Reopen the routing menu.")
+                routing.save_selection(self.paths, groups)
+        except (OSError, ValueError) as error:
+            self.notice(f"Routing failed: {error}")
+            return
+        self.applying = True
+        self.notice("Checking routing groups…")
+        self.start_job("routing", "", lambda: prepare_apply(self.paths, None, groups))
+
+    def begin_apply(self, key, confirmed):
         if confirmed:
             self.applying = True
             self.notice(f"Checking {key}…")
-            self.start_job(
-                operation,
-                key,
-                lambda: (
-                    prepare_apply(self.paths, key)
-                    if operation == "apply"
-                    else prepare_apply(self.paths, None, key)
-                ),
-            )
+            self.start_job("apply", key, lambda: prepare_apply(self.paths, key))
 
     def complete_apply(self, key, payload):
         try:

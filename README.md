@@ -19,7 +19,7 @@ The executable defaults to `~/.local/bin/signboxtools`. Fish loads completions f
 
 Run `signboxtools` in an interactive terminal to open the full-screen interface.
 The header shows the service state, public exit IP, HTTPS latency, active
-VPN, and routing profile. Entries are grouped by subscription, with manual profiles grouped
+VPN, and applied routing groups. Entries are grouped by subscription, with manual profiles grouped
 under Local profiles. Without an interactive terminal, the command prints help.
 
 | Key | Action |
@@ -30,7 +30,7 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `a` | Open the menu to add a subscription or a profile link |
 | `Enter` | Confirm applying a profile or toggle a subscription group |
 | `r` | Refresh the selected subscription |
-| `t` | Choose a routing profile for the installed VPN |
+| `t` | Toggle routing groups and apply them with the installed VPN |
 | `s` | Stop the running service or start it with the installed profile (sudo) |
 | `/` | Filter by name, ID, endpoint or subscription |
 | `q`, `Esc` | Exit from the main screen |
@@ -81,9 +81,9 @@ The `add` commands save the link and print its subscription name or profile ID. 
 
 `test` measures the installed profile through its live route and candidates through a temporary SOCKS without sudo. For a candidate with TUN active, enable the probe relay first. `apply` validates the config, tests the candidate, starts the service, and checks HTTPS. On failure it restores the previous config and service state. `start` and `stop` manage the service using the installed config.
 
-## Routing profiles
+## Routing groups
 
-Save a named profile as `~/.config/sign-box/routing/work.json`. A private file can
+Save a named group as `~/.config/sign-box/routing/work.json`. A private file can
 live in a separate checkout. Relative paths are resolved from the routing file.
 
 ```json
@@ -104,30 +104,42 @@ If the source has no recognized extension, set `"format": "source"` or
 `"format": "binary"`. For example, a private source file can contain
 `{"version": 3, "rules": [{"domain_suffix": ["work.example"]}]}`.
 
-Named profiles keep the base's sniffing, DNS interception, private-IP direct
-rules and DNS configuration. The private set routes directly, followed by
-public rules in the declared order. Public actions are `proxy` (default),
-`direct`, or `reject`. Unmatched traffic goes through `proxy`. Choose the
-built-in `base` profile to restore all original base routing rules, including
-any UDP exceptions.
+Every configuration uses the same base, including its DNS, TUN settings, route
+rules and default outbound. Place the following entry in the base's
+`route.rules` where all enabled groups should be inserted. If omitted, groups
+are appended to the base rules.
+
+```json
+{"signboxtools": "routing-groups"}
+```
+
+Groups run in ascending `priority` order, with ties broken alphabetically.
+Groups with a private file default to priority `0`, public-only groups default
+to `100`. Within a group, the private set routes directly first, followed by
+the public sets in the declared order. Public actions are `proxy` (default),
+`direct`, or `reject`. The built-in `udp-direct` group runs at priority
+`10000` and is off by default.
 
 ```bash
 signboxtools routing list
 signboxtools routing refresh work
 signboxtools routing show work
-signboxtools routing check work
-signboxtools routing check work --vpn PROFILE_ID
-signboxtools routing apply work
-signboxtools apply PROFILE_ID --routing work
+signboxtools routing enable work
+signboxtools routing check
+signboxtools routing check --vpn PROFILE_ID
+signboxtools routing apply
+signboxtools routing disable udp-direct
 ```
 
-Refresh validates all public sets before committing the new cached versions.
-Check validates the combined configuration without sudo. Apply uses the locally
-available rule files, keeps the installed VPN when invoked as `routing apply`,
-and uses the normal service rollback. An ordinary VPN switch selects the
-currently applied routing profile and uses its current local and cached files.
-The service uses copies of the rule sets from the last apply, so fetching new
-versions has no immediate effect on routing.
+Enable and disable save the selection without sudo. Apply installs all enabled
+groups together, with the installed VPN. Applying a different VPN also uses the
+saved selection. In the TUI press `t`, toggle groups with Enter or Space, then
+press `a` to review and confirm the change. Check validates the combined config
+without sudo. Refresh validates all public sets before committing the new cache.
+
+When upgrading from 0.4, the previous applied routing name becomes the initial
+selection. Move any base rules you want to toggle into groups, and put the
+insertion entry at the matching position. Custom base files are user-managed.
 
 ## Configuration
 
