@@ -1,7 +1,9 @@
 # Security policy
 
-Report suspected signboxtools vulnerabilities privately to Andrew
-([@gertyhiler](https://github.com/gertyhiler)) via
+Report suspected signboxtools vulnerabilities through
+[private vulnerability reporting on GitHub](https://github.com/gertyhiler/sign-box-tools/security/advisories/new).
+If GitHub reporting is unavailable, contact Andrew
+([@gertyhiler](https://github.com/gertyhiler)) by
 [direct message on Telegram](https://t.me/bananawinst). Use
 [GitHub issues](https://github.com/gertyhiler/sign-box-tools/issues) for ordinary
 bugs and questions.
