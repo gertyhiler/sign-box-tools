@@ -53,9 +53,17 @@ signboxtools ip check PROFILE_ID
 
 The check takes fresh IPv4 samples from ipify and AWS Check IP. It compares
 GeoJS and ipapi.is for the first successful address and flags differences in
-observed addresses and country results. It also reports HTTP status or
-connection errors from the public Claude and Antigravity websites. The report
-does not test account sign-in, regional eligibility or IP reputation.
+observed addresses and country results.
+
+To check additional domains, set `endpoints` in
+`~/.config/sign-box/ip-check.toml` (or the equivalent XDG config path). The CLI
+and TUI use the same list. Each entry accepts a domain or an HTTPS URL with an
+optional path. The report shows the HTTP status or connection error for each
+endpoint. An empty list or a missing file leaves the report focused on IPv4.
+
+```toml
+endpoints = ["example.com", "https://example.org/health"]
+```
 
 The command without a profile uses the current machine's network path and
 applied routing policy. A candidate uses one temporary SOCKS session, with the

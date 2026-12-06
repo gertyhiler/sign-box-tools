@@ -3,8 +3,10 @@
 import ipaddress
 import json
 import subprocess
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from sign_box import runtime
 
@@ -14,10 +16,6 @@ OBSERVERS = (
     ("ipify #2", IPIFY),
     ("ipify #3", IPIFY),
     ("AWS Check IP", "https://checkip.amazonaws.com/"),
-)
-SERVICES = (
-    ("Claude", "https://claude.ai/"),
-    ("Antigravity", "https://antigravity.google/"),
 )
 ROUTES = {
     "system": "system route (sing-box active)",
@@ -37,6 +35,37 @@ class Report:
 
     def __str__(self):
         return "\n".join(self.lines)
+
+
+def load_endpoints(paths):
+    file = paths.config / "ip-check.toml"
+    try:
+        with file.open("rb") as stream:
+            values = tomllib.load(stream).get("endpoints", [])
+    except FileNotFoundError:
+        return ()
+    if not isinstance(values, list):
+        raise ValueError("ip-check.toml: endpoints must be an array of domains or HTTPS URLs.")  # noqa: TRY004
+    endpoints = []
+    for value in values:
+        if (
+            not isinstance(value, str)
+            or not value
+            or any(char.isspace() or not char.isprintable() or char == "\\" for char in value)
+        ):
+            raise ValueError("ip-check.toml: each endpoint must be a domain or HTTPS URL.")
+        url = urlsplit(value if "://" in value else f"https://{value}")
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.query
+            or url.fragment
+            or url.port == 0
+        ):
+            raise ValueError("ip-check.toml: use HTTPS endpoints without credentials, queries or fragments.")
+        endpoints.append(url.geturl())
+    return tuple(dict.fromkeys(endpoints))
 
 
 def request(url, proxy, head=False):
@@ -139,11 +168,11 @@ def service_status(url, proxy):
     return f"HTTP {code} · endpoint responded"
 
 
-def diagnose(target, route, proxy):
+def diagnose(target, route, proxy, endpoints=()):
     lines = [f"Target: {target}", f"Route: {route}", "", "IPv4 observations"]
     with ThreadPoolExecutor(max_workers=4) as pool:
         observations = [pool.submit(observe, url, proxy) for _, url in OBSERVERS]
-        services = [pool.submit(service_status, url, proxy) for _, url in SERVICES]
+        services = [pool.submit(service_status, url, proxy) for url in endpoints]
         addresses = []
         for (name, _), observation in zip(OBSERVERS, observations, strict=True):
             address, error = observation.result()
@@ -175,14 +204,16 @@ def diagnose(target, route, proxy):
             if len(set(countries)) > 1:
                 lines.append("  Country results differ")
 
-        lines.extend(("", "Public HTTPS endpoints"))
-        for (name, _), service in zip(SERVICES, services, strict=True):
-            lines.append(f"  {name}: {service.result()}")
-    lines.append("  Account sign-in and eligibility were not checked.")
+        if endpoints:
+            lines.extend(("", "HTTPS endpoints"))
+            for url, service in zip(endpoints, services, strict=True):
+                name = url.removeprefix("https://").removesuffix("/")
+                lines.append(f"  {name}: {service.result()}")
     return Report(tuple(lines), bool(addresses))
 
 
 def check(paths, identifier=None, profile=None):
+    endpoints = load_endpoints(paths)
     if identifier is not None and profile is None:
         profile = paths.profile(identifier)
     route, relay = runtime.profile_route(paths, profile)
@@ -194,5 +225,5 @@ def check(paths, identifier=None, profile=None):
             if proxy is None:
                 raise ValueError("Could not start the temporary SOCKS client.")
             label = ROUTES[route] + (" via the direct probe relay" if relay else "")
-            return diagnose(target, label, proxy)
-    return diagnose(target, ROUTES[route], "")
+            return diagnose(target, label, proxy, endpoints)
+    return diagnose(target, ROUTES[route], "", endpoints)
