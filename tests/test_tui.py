@@ -190,3 +190,21 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(settings.nerd_icons)
         self.assertEqual(settings.ip_url, "")
         self.assertEqual(settings.palette, {"accent": "#abc123"})
+
+    async def test_configured_icons_render_and_can_be_hidden(self):
+        atomic_write(
+            self.paths.config / "tui.toml",
+            'nerd_icons = false\nip_url = ""\n[icons]\nstatus = "●"\ngroup_closed = ""\n'.encode(),
+        )
+        self.app.settings = Settings.load(self.paths)
+        async with self.app.run_test() as pilot:
+            overview = self.app.query_one("#overview", Static)
+            self.assertIn("● Status", str(overview.content))
+            self.assertEqual(self.app.table.get_row("group:provider")[0].plain, "[-] provider")
+            await pilot.press("h")
+            self.assertEqual(self.app.table.get_row("group:provider")[0].plain, "provider")
+
+    def test_icon_settings_reject_control_characters(self):
+        atomic_write(self.paths.config / "tui.toml", b'[icons]\nstatus = "bad\\nline"\n')
+        with self.assertRaisesRegex(ValueError, "icons accepts single-line strings"):
+            Settings.load(self.paths)

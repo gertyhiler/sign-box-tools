@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tomllib
+import unicodedata
 from dataclasses import dataclass
 from typing import ClassVar
 from urllib.parse import urlsplit
@@ -22,6 +23,8 @@ from sign_box.cli import VERSION, current_routing, finish_apply, prepare_apply, 
 from sign_box.storage import read_json
 
 DEFAULT_PALETTE = {"accent": "#89b4fa", "success": "#a6e3a1", "error": "#f38ba8", "pending": "#f9e2af"}
+NERD_ICONS = {"status": "󰖂", "group_open": "", "group_closed": ""}
+PLAIN_ICONS = {"status": "", "group_open": "[-]", "group_closed": "[+]"}
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,7 @@ class Settings:
     nerd_icons: bool = True
     ip_url: str = "https://api.ipify.org/"
     palette: dict | None = None
+    icons: dict[str, str] | None = None
 
     @classmethod
     def load(cls, paths):
@@ -38,10 +42,11 @@ class Settings:
             return cls()
         with path.open("rb") as file:
             data = tomllib.load(file)
-        colors, icons = data.get("colors", True), data.get("nerd_icons", True)
+        colors, nerd_icons = data.get("colors", True), data.get("nerd_icons", True)
         palette = data.get("palette", {})
+        icons = data.get("icons", {})
         url = data.get("ip_url", cls.ip_url)
-        if type(colors) is not bool or type(icons) is not bool:
+        if type(colors) is not bool or type(nerd_icons) is not bool:
             raise ValueError("tui.toml: colors and nerd_icons must be true or false.")
         if not isinstance(palette, dict) or any(
             key not in DEFAULT_PALETTE
@@ -50,11 +55,25 @@ class Settings:
             for key, value in palette.items()
         ):
             raise ValueError("tui.toml: palette entries must use known keys and #RRGGBB colors.")
+        if not isinstance(icons, dict) or any(
+            key not in NERD_ICONS
+            or not isinstance(value, str)
+            or any(unicodedata.category(char) in {"Cc", "Zl", "Zp"} for char in value)
+            for key, value in icons.items()
+        ):
+            raise ValueError(
+                "tui.toml: icons accepts single-line strings for status, group_open and group_closed."
+            )
         if not isinstance(url, str) or (
             url and (urlsplit(url).scheme != "https" or not urlsplit(url).hostname)
         ):
             raise ValueError("tui.toml: ip_url must be an HTTPS URL or an empty string.")
-        return cls(colors, icons, url, palette)
+        return cls(colors=colors, nerd_icons=nerd_icons, ip_url=url, palette=palette, icons=icons)
+
+    def icon_prefix(self, key):
+        defaults = NERD_ICONS if self.nerd_icons else PLAIN_ICONS
+        icon = (self.icons or {}).get(key, defaults[key])
+        return f"{icon} " if icon else ""
 
 
 @dataclass(frozen=True)
@@ -417,7 +436,7 @@ class SignBoxApp(App):
             status += " · HTTPS OK" if self.system_probe.ok else " · HTTPS failed"
         kind = "pending" if self.system_probe is None else "success" if self.system_probe.ok else "error"
         lines = Text()
-        icon = "󰖂 " if self.settings.nerd_icons else ""
+        icon = self.settings.icon_prefix("status")
         for label, value in (
             ("Status", status),
             ("IP", self.current_ip),
@@ -473,9 +492,7 @@ class SignBoxApp(App):
                 continue
             key = "group:" + group
             is_open = group not in self.collapsed or bool(query)
-            icon = (
-                (" " if is_open else " ") if self.settings.nerd_icons else ("[-] " if is_open else "[+] ")
-            )
+            icon = self.settings.icon_prefix("group_open" if is_open else "group_closed")
             refreshing = ("sync", group) in self.jobs.values()
             title = group or "Local profiles"
             self.table.add_row(self.style(icon + title), "", "Refreshing…" if refreshing else "", key=key)

@@ -86,11 +86,22 @@ accent = "#89b4fa"
 success = "#a6e3a1"
 error = "#f38ba8"
 pending = "#f9e2af"
+
+[icons]
+status = "●"
+group_open = "▾"
+group_closed = "▸"
 ```
 
-Use `false` to turn colors or icons off independently. Set `ip_url = ""` to
-disable the public IP request. An HTTPS IP endpoint should return plain IPv4 or
-IPv6 text. Nerd icons use the font selected in your terminal.
+Set `colors = false` for monochrome output. Set `nerd_icons = false` to use
+plain defaults for icons without an override. Each optional `[icons]` entry
+sets its own glyph in either mode: `status` precedes the status label, and
+`group_open` and `group_closed` mark expanded and collapsed groups. Set an
+entry to `""` to hide it. The selected terminal font must render the glyphs.
+Restart the TUI after editing the file.
+
+Set `ip_url = ""` to disable the public IP request. An HTTPS IP endpoint should
+return plain IPv4 or IPv6 text.
 
 ## Profiles and subscriptions
 
