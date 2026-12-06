@@ -29,6 +29,7 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `p` | Measure HTTPS time to first byte through the selected profile |
 | `a` | Confirm and apply the selected profile |
 | `r` | Refresh the selected subscription |
+| `s` | Stop the running service or start it with the installed profile (sudo) |
 | `/` | Filter by name, ID, endpoint or subscription |
 | `q`, `Esc` | Exit from the main screen |
 
@@ -40,7 +41,7 @@ listener with a direct route and briefly restarts sing-box. Once enabled,
 TCP and UDP probes use that listener without sudo. Without the relay, the CLI
 asks for setup instead of testing a candidate through the installed tunnel.
 
-During apply the normal terminal is available for sudo. The existing rollback
+During apply and service control the normal terminal is available for sudo. The existing rollback
 restores the previous config and service state if switching fails.
 
 Optional settings in `~/.config/sign-box/tui.toml` (the usual XDG config path):

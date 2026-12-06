@@ -147,6 +147,7 @@ class SignBoxApp(App):
         Binding("p", "ping", "Ping"),
         Binding("a", "apply_profile", "Apply"),
         Binding("r", "refresh_subscription", "Refresh"),
+        Binding("s", "toggle_service", "Start / Stop"),
         Binding("q", "quit", "Quit"),
         Binding("escape", "escape", "Back", priority=True),
     ]
@@ -198,9 +199,7 @@ class SignBoxApp(App):
         self.table.focus()
         self.reload_profiles()
         self.render_overview()
-        self.start_job("status", "", self.system_status)
-        if self.settings.ip_url:
-            self.start_job("ip", "", lambda: runtime.public_ip(self.settings.ip_url))
+        self.refresh_overview()
 
     def style(self, text, kind="accent"):
         return Text(text, style=f"bold {self.palette[kind]}" if not self.no_color else "bold")
@@ -298,7 +297,8 @@ class SignBoxApp(App):
 
     def render_keys(self):
         key = self.selected()
-        keys = ["/ Search", "q / Esc Quit"]
+        toggle = {"active": "s Stop", "inactive": "s Start", "failed": "s Start"}
+        keys = [toggle.get(self.service, "s Start / Stop"), "/ Search", "q / Esc Quit"]
         if key in self.profiles:
             keys = ["p Ping", "a Apply", *keys]
         elif key.startswith("group:") and key[6:] in self.subscriptions:
@@ -380,6 +380,18 @@ class SignBoxApp(App):
             return
         self.jobs[self.run_worker(func, name=operation, thread=True, exit_on_error=False)] = (operation, key)
 
+    def refresh_overview(self):
+        for worker, (operation, _) in tuple(self.jobs.items()):
+            if operation in {"status", "ip"}:
+                del self.jobs[worker]
+                worker.cancel()
+        self.system_probe = None
+        self.current_ip = "Checking…" if self.settings.ip_url else "—"
+        self.render_overview()
+        self.start_job("status", "", self.system_status)
+        if self.settings.ip_url:
+            self.start_job("ip", "", lambda: runtime.public_ip(self.settings.ip_url))
+
     def system_status(self):
         state = runtime.service_state()
         proxy = active_outbound()
@@ -405,6 +417,27 @@ class SignBoxApp(App):
 
         self.start_job("sync", group, refresh)
         self.render_profiles()
+
+    def action_toggle_service(self):
+        if self.applying:
+            self.notice("Wait for the profile switch to finish.")
+            return
+        try:
+            state = runtime.service_state()
+            if state not in {"active", "inactive", "failed"}:
+                self.notice("Wait for the sing-box service to settle.")
+                return
+            action = "stop" if state == "active" else "start"
+            with self.suspend():
+                status = runtime.privileged(action)
+            if status:
+                self.notice(f"Could not {action} sing-box.")
+            else:
+                self.notice("Service stopped." if action == "stop" else "Service started.")
+        except (OSError, subprocess.SubprocessError) as error:
+            self.notice(f"Service control failed: {error}")
+        finally:
+            self.refresh_overview()
 
     def action_apply_profile(self):
         key = self.selected()
@@ -432,9 +465,7 @@ class SignBoxApp(App):
             self.notice(f"Apply failed: {error}")
         finally:
             self.applying = False
-            self.start_job("status", "", self.system_status)
-            if self.settings.ip_url:
-                self.start_job("ip", "", lambda: runtime.public_ip(self.settings.ip_url))
+            self.refresh_overview()
 
     def on_worker_state_changed(self, event: Worker.StateChanged):
         if event.worker not in self.jobs or event.state not in {WorkerState.SUCCESS, WorkerState.ERROR}:

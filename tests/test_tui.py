@@ -88,6 +88,24 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 suspend.assert_called_once()
                 self.assertIn("Applied", str(self.app.query_one("#notice", Static).content))
 
+    async def test_service_toggle_and_search_input(self):
+        with (
+            patch("sign_box.tui.runtime.service_state", side_effect=["active", "inactive", "activating"]),
+            patch("sign_box.tui.runtime.privileged", return_value=0) as privileged,
+            patch.object(self.app, "suspend") as suspend,
+        ):
+            async with self.app.run_test() as pilot:
+                await pilot.press("/", "s")
+                self.assertEqual(self.app.query_one("#search", Input).value, "s")
+                privileged.assert_not_called()
+                await pilot.press("escape", "s")
+                self.assertEqual(privileged.call_args.args, ("stop",))
+                await pilot.press("s")
+                self.assertEqual(privileged.call_args.args, ("start",))
+                await pilot.press("s")
+                self.assertEqual(privileged.call_count, 2)
+                self.assertEqual(suspend.call_count, 2)
+
     def test_xdg_settings(self):
         self.assertTrue(Settings.load(self.paths).nerd_icons)
         atomic_write(
