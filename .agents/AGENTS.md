@@ -16,3 +16,6 @@ contracts. Project formatters and unit discovery exclude the skill payloads.
 The [Codex roles](../.codex/agents) cover codebase exploration, implementation,
 small reviews, single review directions and design advice. Follow the active
 session's delegation settings and give each delegated task a bounded scope.
+
+The installed `code-review` dependency is from Matt Pocock's skill repository.
+Its [MIT notice](LICENSE-MATT-POCOCK) accompanies the vendored files.
