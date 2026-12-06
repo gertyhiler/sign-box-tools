@@ -50,7 +50,7 @@ complete -c signboxtools -n '__signboxtools_after routing show; or __signboxtool
 
 function __signboxtools_routing_option
     set -l words (commandline -opc)
-    contains -- "$words[2]" apply build; and not contains -- --routing $words
+    contains -- "$words[2]" apply build
 end
 
 complete -c signboxtools -n __signboxtools_routing_option -l routing -r -a '(command signboxtools routing list)' -d 'Профиль маршрутизации'
