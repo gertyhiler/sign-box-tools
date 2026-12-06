@@ -18,8 +18,8 @@ The executable defaults to `~/.local/bin/signboxtools`. Fish loads completions f
 ## Terminal UI
 
 Run `signboxtools` in an interactive terminal to open the full-screen interface.
-The header shows the service state, public exit IP, HTTPS latency, and active
-configuration. Entries are grouped by subscription, with manual profiles grouped
+The header shows the service state, public exit IP, HTTPS latency, active
+VPN, and routing profile. Entries are grouped by subscription, with manual profiles grouped
 under Local profiles. Without an interactive terminal, the command prints help.
 
 | Key | Action |
@@ -30,6 +30,7 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `a` | Open the menu to add a subscription or a profile link |
 | `Enter` | Confirm applying a profile or toggle a subscription group |
 | `r` | Refresh the selected subscription |
+| `t` | Choose a routing profile for the installed VPN |
 | `s` | Stop the running service or start it with the installed profile (sudo) |
 | `/` | Filter by name, ID, endpoint or subscription |
 | `q`, `Esc` | Exit from the main screen |
@@ -80,16 +81,64 @@ The `add` commands save the link and print its subscription name or profile ID. 
 
 `test` measures the installed profile through its live route and candidates through a temporary SOCKS without sudo. For a candidate with TUN active, enable the probe relay first. `apply` validates the config, tests the candidate, starts the service, and checks HTTPS. On failure it restores the previous config and service state. `start` and `stop` manage the service using the installed config.
 
+## Routing profiles
+
+Save a named profile as `~/.config/sign-box/routing/work.json`. A private file can
+live in a separate checkout. Relative paths are resolved from the routing file.
+
+```json
+{
+  "private": { "path": "/path/to/private-checkout/domains.json" },
+  "rules": [
+    {
+      "tag": "geosite-github",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-github.srs",
+      "action": "proxy"
+    }
+  ]
+}
+```
+
+Both fields are optional. Use sing-box source JSON or binary `.srs` rule sets.
+If the source has no recognized extension, set `"format": "source"` or
+`"format": "binary"`. For example, a private source file can contain
+`{"version": 3, "rules": [{"domain_suffix": ["work.example"]}]}`.
+
+Named profiles keep the base's sniffing, DNS interception, private-IP direct
+rules and DNS configuration. The private set routes directly, followed by
+public rules in the declared order. Public actions are `proxy` (default),
+`direct`, or `reject`. Unmatched traffic goes through `proxy`. Choose the
+built-in `base` profile to restore all original base routing rules, including
+any UDP exceptions.
+
+```bash
+signboxtools routing list
+signboxtools routing refresh work
+signboxtools routing show work
+signboxtools routing check work
+signboxtools routing check work --vpn PROFILE_ID
+signboxtools routing apply work
+signboxtools apply PROFILE_ID --routing work
+```
+
+Refresh validates all public sets before committing the new cached versions.
+Check validates the combined configuration without sudo. Apply uses the locally
+available rule files, keeps the installed VPN when invoked as `routing apply`,
+and uses the normal service rollback. An ordinary VPN switch selects the
+currently applied routing profile and uses its current local and cached files.
+The service uses copies of the rule sets from the last apply, so fetching new
+versions has no immediate effect on routing.
+
 ## Configuration
 
 | Default path | Contents |
 | --- | --- |
-| `~/.config/sign-box` | Optional `base.json`, `profiles/*.json`, rules, and `subscriptions.conf` |
-| `~/.cache/sign-box` | Downloaded catalogs and exported JSON configs |
+| `~/.config/sign-box` | Optional `base.json`, `profiles/*.json`, `routing/*.json`, rules, and `subscriptions.conf` |
+| `~/.cache/sign-box` | Downloaded catalogs, routing snapshots and exported JSON configs |
 | `~/.local/state/sign-box` | User lock, last successful apply and private probe relay credentials |
 | `/etc/sing-box/config.json` | Installed system config |
 | `/etc/sing-box/00-signboxtools-probe.json` | Optional service-only probe relay fragment |
-| `/var/lib/sign-box/rules` | Root-owned copies of local rule sets used by the service |
+| `/var/lib/sign-box/rules` | Root-owned copies of local rule sets, with private sets readable by the service group |
 | `/var/backups/sign-box` | System config backups and service lock |
 
 The user directories retain the sign-box name from earlier versions and follow the corresponding XDG variables. Without a custom base, the bundled [example](src/sign_box/base.example.json) is used. Local rule paths in a custom base are relative to that base file. A manual profile is a JSON fragment with one outbound tagged `proxy`.

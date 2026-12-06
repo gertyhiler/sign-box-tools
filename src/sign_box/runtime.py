@@ -118,7 +118,7 @@ def checked_sing_box(*arguments):
         raise ValueError(f"sing-box {arguments[0]} failed. Check the base, profile and rule files.")
 
 
-def compile_config(base, profile, work):
+def compile_config(base, profile, work, routing_profile=None):
     config = read_json(base)
     for rule in config.get("route", {}).get("rule_set", []):
         if rule.get("type") == "local" and rule.get("path"):
@@ -127,6 +127,10 @@ def compile_config(base, profile, work):
     base_file.write_bytes(json_bytes(config))
     profile_file.write_bytes(json_bytes(profile))
     checked_sing_box("merge", str(compiled), "-c", str(base_file), "-c", str(profile_file))
+    if routing_profile is not None:
+        config = read_json(compiled)
+        routing_profile.compose(config)
+        compiled.write_bytes(json_bytes(config))
     checked_sing_box("check", "-c", str(compiled))
     return read_json(compiled)
 

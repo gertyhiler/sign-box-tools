@@ -17,8 +17,8 @@ from textual.widgets import Button, DataTable, Input, OptionList, Static
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerState
 
-from sign_box import runtime
-from sign_box.cli import VERSION, finish_apply, prepare_apply, probe_failure, sync
+from sign_box import routing, runtime
+from sign_box.cli import VERSION, current_routing, finish_apply, prepare_apply, probe_failure, sync
 from sign_box.storage import read_json
 
 DEFAULT_PALETTE = {"accent": "#89b4fa", "success": "#a6e3a1", "error": "#f38ba8", "pending": "#f9e2af"}
@@ -119,21 +119,22 @@ class ApplyConfirm(ModalScreen[bool]):
         self.dismiss(True)
 
 
-class AddChoice(ModalScreen[str | None]):
+class ChoiceDialog(ModalScreen[str | None]):
     BINDINGS: ClassVar = [
         Binding("escape", "cancel", "Cancel"),
         Binding("j", "move(1)", "Down"),
         Binding("k", "move(-1)", "Up"),
     ]
 
+    def __init__(self, title, options):
+        super().__init__()
+        self.title = title
+        self.options = options
+
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog choice-dialog"):
-            yield Static("Add", classes="dialog-title")
-            yield OptionList(
-                Option("Subscription", id="sub"),
-                Option("Profile from link", id="config"),
-                compact=True,
-            )
+            yield Static(self.title, classes="dialog-title")
+            yield OptionList(*self.options, compact=True)
             yield Static("Enter Select · Esc Cancel", classes="dialog-hint")
 
     def on_mount(self):
@@ -153,6 +154,11 @@ class AddChoice(ModalScreen[str | None]):
 
     def action_cancel(self):
         self.dismiss(None)
+
+
+class AddChoice(ChoiceDialog):
+    def __init__(self):
+        super().__init__("Add", [Option("Subscription", id="sub"), Option("Profile from link", id="config")])
 
 
 class AddLink(ModalScreen[str | None]):
@@ -224,7 +230,7 @@ class SignBoxApp(App):
     ENABLE_COMMAND_PALETTE = False
     CSS = """
     Screen { layout: vertical; }
-    #overview { height: 5; padding: 0 1; border-bottom: solid $primary; }
+    #overview { height: 6; padding: 0 1; border-bottom: solid $primary; }
     #profiles { height: 1fr; margin: 0 1; }
     #profiles > .datatable--cursor { text-style: reverse bold; }
     #search { display: none; }
@@ -233,7 +239,7 @@ class SignBoxApp(App):
     #footer { border-top: solid $primary; height: 2; padding: 0 1; }
     #keys { width: 1fr; height: 1; }
     #version { width: auto; height: 1; color: $text-muted; }
-    ApplyConfirm, AddChoice, AddLink { align: center middle; }
+    ApplyConfirm, ChoiceDialog, AddLink { align: center middle; }
     .dialog {
         width: 46;
         max-width: 94%;
@@ -245,7 +251,13 @@ class SignBoxApp(App):
     .choice-dialog { width: 30; }
     .dialog-title { text-style: bold; }
     .dialog-hint { color: $text-muted; }
-    .dialog OptionList, .dialog OptionList:focus { height: 2; border: none; padding: 0; background: transparent; }
+    .dialog OptionList, .dialog OptionList:focus {
+        height: auto;
+        max-height: 8;
+        border: none;
+        padding: 0;
+        background: transparent;
+    }
     .dialog OptionList > .option-list--option-highlighted { text-style: bold reverse; }
     .dialog-actions { height: 1; align-horizontal: right; }
     .dialog Button { border: none; height: 1; min-width: 0; width: auto; padding: 0 1; margin-left: 1; }
@@ -263,6 +275,7 @@ class SignBoxApp(App):
         Binding("p", "ping", "Ping"),
         Binding("a", "add", "Add"),
         Binding("r", "refresh_subscription", "Refresh"),
+        Binding("t", "choose_routing", "Routing"),
         Binding("s", "toggle_service", "Start / Stop"),
         Binding("q", "quit", "Quit"),
         Binding("escape", "escape", "Back", priority=True),
@@ -294,6 +307,7 @@ class SignBoxApp(App):
         self.current_ip = "Checking…" if settings.ip_url else "—"
         self.system_probe = None
         self.live_proxy = {}
+        self.routing_name = routing.BASE
         self.search_open = False
         self.applying = False
 
@@ -336,7 +350,8 @@ class SignBoxApp(App):
             ("Status", status),
             ("IP", self.current_ip),
             ("Ping", latency(self.system_probe)),
-            ("Config", name),
+            ("VPN", name),
+            ("Routing", self.routing_name),
         ):
             lines.append(f"{icon if label == 'Status' else ''}{label:7} ")
             lines.append_text(self.style(value, kind if label == "Status" else "accent"))
@@ -416,7 +431,7 @@ class SignBoxApp(App):
     def render_keys(self):
         key = self.selected()
         toggle = {"active": "s Stop", "inactive": "s Start", "failed": "s Start"}
-        keys = ["a Add", toggle.get(self.service, "s Start / Stop"), "/ Search", "q / Esc Quit"]
+        keys = ["a Add", "t Routing", toggle.get(self.service, "s Start / Stop"), "/ Search", "q / Esc Quit"]
         if key in self.profiles:
             keys = ["p Ping", "Enter Apply", *keys]
         elif key.startswith("group:") and key[6:] in self.subscriptions:
@@ -528,6 +543,7 @@ class SignBoxApp(App):
                 del self.jobs[worker]
                 worker.cancel()
         self.system_probe = None
+        self.routing_name = current_routing(self.paths)
         self.current_ip = "Checking…" if self.settings.ip_url else "—"
         self.render_overview()
         self.start_job("status", "", self.system_status)
@@ -590,15 +606,40 @@ class SignBoxApp(App):
             ApplyConfirm(self.profiles[key].label), lambda confirmed: self.begin_apply(key, confirmed)
         )
 
-    def begin_apply(self, key, confirmed):
+    def action_choose_routing(self):
+        if self.applying:
+            return
+        options = [
+            Option(Text(f"{name} · active" if name == self.routing_name else name), id=name)
+            for name in routing.names(self.paths)
+        ]
+        self.push_screen(ChoiceDialog("Routing", options), self.confirm_routing)
+
+    def confirm_routing(self, name):
+        if name:
+            self.push_screen(
+                ApplyConfirm(f"routing {name}"),
+                lambda confirmed: self.begin_apply(name, confirmed, "routing"),
+            )
+
+    def begin_apply(self, key, confirmed, operation="apply"):
         if confirmed:
             self.applying = True
             self.notice(f"Checking {key}…")
-            self.start_job("apply", key, lambda: prepare_apply(self.paths, key))
+            self.start_job(
+                operation,
+                key,
+                lambda: (
+                    prepare_apply(self.paths, key)
+                    if operation == "apply"
+                    else prepare_apply(self.paths, None, key)
+                ),
+            )
 
     def complete_apply(self, key, payload):
         try:
-            if payload is None:
+            if payload.get("unchanged"):
+                finish_apply(self.paths, key, payload)
                 self.notice("Already applied · HTTPS OK")
                 return
             with self.suspend():
@@ -622,7 +663,7 @@ class SignBoxApp(App):
                 self.service = "Unavailable"
             if operation == "ip":
                 self.current_ip = "Unavailable"
-            if operation == "apply":
+            if operation in {"apply", "routing"}:
                 self.applying = False
         else:
             result = event.worker.result
@@ -637,8 +678,8 @@ class SignBoxApp(App):
                 self.reload_profiles()
                 if result:
                     self.notice(result[-1])
-            elif operation == "apply":
-                self.complete_apply(key, result)
+            elif operation in {"apply", "routing"}:
+                self.complete_apply(key if operation == "apply" else None, result)
         self.render_profiles()
         self.render_overview()
 

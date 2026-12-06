@@ -8,7 +8,7 @@ from textual.widgets import Input, Static
 from sign_box import runtime
 from sign_box.cli import VERSION
 from sign_box.storage import Paths, atomic_write, json_bytes
-from sign_box.tui import AddChoice, AddLink, ApplyConfirm, Settings, SignBoxApp
+from sign_box.tui import AddChoice, AddLink, ApplyConfirm, ChoiceDialog, Settings, SignBoxApp
 
 
 class TerminalTests(unittest.IsolatedAsyncioTestCase):
@@ -146,6 +146,23 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.app.selected(), "group:feed-example")
                 self.assertIn("feed-example", self.paths.subscriptions())
                 self.assertEqual(refresh.call_args.args[:3], (self.paths, "feed-example", None))
+
+    async def test_choose_routing_keeps_the_installed_vpn(self):
+        atomic_write(self.paths.config / "routing/work.json", b"{}")
+        with (
+            patch("sign_box.tui.prepare_apply", return_value={"fake": True}) as prepare,
+            patch("sign_box.tui.finish_apply", return_value=0) as finish,
+            patch.object(self.app, "suspend"),
+        ):
+            async with self.app.run_test() as pilot:
+                await pilot.press("t")
+                self.assertIsInstance(self.app.screen, ChoiceDialog)
+                await pilot.press("j", "enter")
+                self.assertIsInstance(self.app.screen, ApplyConfirm)
+                await pilot.press("y")
+                await pilot.pause()
+                prepare.assert_called_once_with(self.paths, None, "work")
+                finish.assert_called_once_with(self.paths, None, {"fake": True})
 
     def test_xdg_settings(self):
         self.assertTrue(Settings.load(self.paths).nerd_icons)

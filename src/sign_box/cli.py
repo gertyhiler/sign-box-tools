@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -11,8 +12,8 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-from sign_box import runtime
-from sign_box.service import stat_guard
+from sign_box import routing, runtime
+from sign_box.service import render_installed, stat_guard
 from sign_box.storage import URL, Paths, atomic_write, json_bytes, read_json, validate_name
 from sign_box.subscriptions import LIMIT, catalog
 
@@ -27,6 +28,8 @@ Examples:
   signboxtools list "example city"
   signboxtools test ID
   signboxtools apply ID
+  signboxtools routing check NAME
+  signboxtools routing apply NAME
   signboxtools status
 
 Use probe-relay once to enable direct candidate tests while TUN is active.
@@ -55,7 +58,22 @@ def arguments():
         ("build", "export a validated JSON config"),
         ("apply", "validate and apply (sudo)"),
     ):
-        commands.add_parser(name, help=description).add_argument("id")
+        command = commands.add_parser(name, help=description)
+        command.add_argument("id")
+        command.add_argument("--routing", metavar="NAME", help="use the named routing profile")
+    routes = commands.add_parser("routing", help="manage routing profiles")
+    actions = routes.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="print routing profile names")
+    for name, description in (
+        ("show", "show rule order, actions and cached versions"),
+        ("refresh", "download and validate public rule sets"),
+        ("check", "validate with the installed VPN without sudo"),
+        ("apply", "apply routing with the installed VPN (sudo)"),
+    ):
+        action = actions.add_parser(name, help=description)
+        action.add_argument("name")
+        if name == "check":
+            action.add_argument("--vpn", metavar="ID", help="validate with a different VPN profile")
     test = commands.add_parser("test", help="check via temporary SOCKS without sudo")
     targets = test.add_mutually_exclusive_group(required=True)
     targets.add_argument("id", nargs="?")
@@ -100,12 +118,12 @@ def manage_subscription(paths, args):
     print(f"{name}: saved" if url else f"{name}: removed")
 
 
-def read_feed(url, source):
+def read_feed(url, source, limit=LIMIT):
     if source is not None:
         if source == "-":
-            return sys.stdin.buffer.read(LIMIT + 1)
+            return sys.stdin.buffer.read(limit + 1)
         with Path(source).open("rb") as file:
-            return file.read(LIMIT + 1)
+            return file.read(limit + 1)
     result = subprocess.run(
         [
             "curl",
@@ -124,7 +142,7 @@ def read_feed(url, source):
             "--max-time",
             "20",
             "--max-filesize",
-            str(LIMIT),
+            str(limit),
             "-A",
             "sing-box",
         ],
@@ -192,13 +210,42 @@ def test_profile(paths, identifier, profile):
     return result.ok
 
 
-def compile_profile(paths, profile):
+def installed_bytes():
+    try:
+        return runtime.LIVE.read_bytes()
+    except (FileNotFoundError, PermissionError):
+        return None
+
+
+def current_routing(paths):
+    try:
+        return routing.active(paths, runtime.LIVE.read_bytes())
+    except FileNotFoundError:
+        return routing.BASE
+    except PermissionError:
+        try:
+            return routing.active(paths, None, stat_guard(runtime.LIVE))
+        except FileNotFoundError:
+            return routing.BASE
+
+
+def installed_vpn(original):
+    proxy = runtime.outbound({} if original is None else json.loads(original))
+    if not proxy:
+        raise ValueError(
+            "No readable installed VPN. Use apply ID --routing NAME or routing check NAME --vpn ID."
+        )
+    return {"outbounds": [proxy]}
+
+
+def compile_profile(paths, profile, routing_name):
     with tempfile.TemporaryDirectory(prefix="sign-box-build-") as directory:
-        return runtime.compile_config(paths.base, profile, Path(directory))
+        return runtime.compile_config(
+            paths.base, profile, Path(directory), routing.Profile.load(paths, routing_name)
+        )
 
 
-def prepare_apply(paths, identifier):
-    profile = paths.profile(identifier)
+def prepare_apply(paths, identifier, routing_name=None):
     original = expected = None
     try:
         original = runtime.LIVE.read_bytes()
@@ -209,52 +256,107 @@ def prepare_apply(paths, identifier):
     else:
         expected = {"sha256": hashlib.sha256(original).hexdigest()}
 
-    config = compile_profile(paths, profile)
-    if (
-        original is not None
-        and runtime.same_config(config, read_json(runtime.LIVE))
-        and runtime.service_state() == "active"
-    ):
+    profile = installed_vpn(original) if identifier is None else paths.profile(identifier)
+    routing_name = routing_name or routing.active(paths, original, (expected or {}).get("stat"))
+    config = compile_profile(paths, profile, routing_name)
+    assets = {}
+    config_with_digests = runtime.rule_content(config, assets)
+    sha256 = routing.digest(render_installed(config_with_digests))
+    unchanged = original is not None and (
+        expected["sha256"] == sha256 or runtime.same_config(config, json.loads(original))
+    )
+    if unchanged and runtime.service_state() == "active":
         if not runtime.probe():
             raise ValueError("Profile is already applied, but system HTTPS failed.")
-        return None
+        return {"unchanged": True, "routing": routing_name, "sha256": expected["sha256"]}
 
     result = runtime.profile_probe(paths, profile)
     if not result.ok:
         raise ValueError(probe_failure(result))
 
-    assets = {}
-    config = runtime.rule_content(config, assets)
     return {
         "expected": expected,
-        "config": config,
+        "config": config_with_digests,
         "assets": {key: base64.b64encode(data).decode() for key, data in assets.items()},
+        "routing": routing_name,
+        "sha256": sha256,
     }
 
 
 def finish_apply(paths, identifier, payload):
-    status = runtime.privileged("apply", payload)
-    if status == 0:
-        record = {"id": identifier, "at": datetime.now(UTC).isoformat()}
+    with paths.lock("apply"):
+        if payload.get("unchanged"):
+            installed = installed_bytes()
+            if installed is None or routing.digest(installed) != payload["sha256"]:
+                raise ValueError("The system configuration changed. Run apply again.")
+        else:
+            status = runtime.privileged("apply", payload)
+            if status:
+                return status
+        record = {
+            "id": identifier,
+            "routing": payload["routing"],
+            "sha256": payload["sha256"],
+            "at": datetime.now(UTC).isoformat(),
+        }
         try:
+            record["stat"] = stat_guard(runtime.LIVE)
             atomic_write(paths.state / "last-applied.json", json_bytes(record))
         except OSError:
             print("Profile applied. Could not save local history.", file=sys.stderr)
-    return status
+    return 0
 
 
-def build_or_apply(paths, command, identifier):
+def build_or_apply(paths, command, identifier, routing_name=None):
     if command == "build":
-        config = compile_profile(paths, paths.profile(identifier))
+        routing_name = routing_name or current_routing(paths)
+        config = compile_profile(paths, paths.profile(identifier), routing_name)
         target = paths.cache / "generated" / f"{identifier}.json"
         atomic_write(target, json_bytes(config))
         print(target)
         return 0
-    payload = prepare_apply(paths, identifier)
-    if payload is None:
-        print(f"{identifier}: already applied; system HTTPS OK.")
-        return 0
+    payload = prepare_apply(paths, identifier, routing_name)
+    if payload.get("unchanged"):
+        print(f"{identifier or routing_name}: already applied; system HTTPS OK.")
     return finish_apply(paths, identifier, payload)
+
+
+def check_rule(rule, path):
+    with tempfile.TemporaryDirectory(prefix="sign-box-rule-") as directory:
+        file = Path(directory) / "config.json"
+        file.write_bytes(json_bytes({"route": {"rule_set": [rule.definition(path)]}}))
+        runtime.checked_sing_box("check", "-c", str(file))
+
+
+def manage_routing(paths, args):
+    if args.action == "list":
+        for name in routing.names(paths):
+            print(name)
+        return 0
+    if args.action == "apply":
+        return build_or_apply(paths, "apply", None, args.name)
+    profile = routing.Profile.load(paths, args.name)
+    if args.action == "refresh":
+        with paths.lock("routing"):
+            count = profile.refresh(lambda url: read_feed(url, None, routing.LIMIT), check_rule)
+        print(f"{profile.name}: {count} public rule set(s) refreshed")
+    elif args.action == "check":
+        vpn = paths.profile(args.vpn) if args.vpn else installed_vpn(installed_bytes())
+        compile_profile(paths, vpn, profile.name)
+        print(f"{profile.name}: configuration valid")
+    elif profile.name == routing.BASE:
+        print(f"base: {paths.base}")
+    else:
+        print(profile.name)
+        manifest = profile.manifest()
+        for index, rule in enumerate(profile.rules, 1):
+            try:
+                revision = profile.revision(rule, manifest)[:12]
+            except ValueError:
+                revision = "unavailable"
+            print(f"{index}. {rule.tag} → {rule.action} [{revision}]")
+        print("Default → proxy")
+    return 0
 
 
 def dispatch(parser, args, paths):
@@ -273,6 +375,7 @@ def dispatch(parser, args, paths):
             print("The system config is readable by the service owner.")
         if proxy:
             print(f"{proxy['type']} {proxy.get('server', '')}:{proxy.get('server_port', '')}")
+        print(f"Routing: {current_routing(paths)}")
         label = "System HTTPS" if state == "active" else "HTTPS with sing-box stopped"
         healthy = runtime.probe()
         print(f"{label}: {'OK' if healthy else 'FAIL'}")
@@ -288,6 +391,8 @@ def dispatch(parser, args, paths):
         print(paths.add_subscription(args.link) if args.kind == "sub" else paths.add_profile(args.link))
     elif command == "subscription":
         manage_subscription(paths, args)
+    elif command == "routing":
+        return manage_routing(paths, args)
     elif command == "sync":
         return sync(paths, args.name, args.source)
     elif command == "list":
@@ -302,7 +407,7 @@ def dispatch(parser, args, paths):
             return int(not success)
         return int(not test_profile(paths, args.id, paths.profile(args.id)))
     else:
-        return build_or_apply(paths, command, args.id)
+        return build_or_apply(paths, command, args.id, args.routing)
     return 0
 
 

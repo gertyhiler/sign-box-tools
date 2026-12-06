@@ -76,11 +76,14 @@ class Paths:
         return custom if custom.is_file() else DEFAULT_BASE
 
     @contextmanager
-    def subscription_lock(self):
+    def lock(self, name):
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with (self.state / "subscriptions.lock").open("ab") as lock:
+        with (self.state / f"{name}.lock").open("ab") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
+
+    def subscription_lock(self):
+        return self.lock("subscriptions")
 
     def subscriptions(self):
         entries = {}

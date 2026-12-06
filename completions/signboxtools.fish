@@ -39,6 +39,22 @@ complete -c signboxtools -n '__signboxtools_after' -a start -d 'Запустит
 complete -c signboxtools -n '__signboxtools_after' -a stop -d 'Остановить туннель'
 complete -c signboxtools -n '__signboxtools_after' -a subscription -d 'Управление подписками'
 complete -c signboxtools -n '__signboxtools_after' -a sync -d 'Обновить подписки'
+complete -c signboxtools -n '__signboxtools_after' -a routing -d 'Профили маршрутизации'
+
+complete -c signboxtools -n '__signboxtools_after routing' -a list -d 'Имена профилей маршрутизации'
+complete -c signboxtools -n '__signboxtools_after routing' -a show -d 'Порядок и версии правил'
+complete -c signboxtools -n '__signboxtools_after routing' -a refresh -d 'Обновить публичные наборы'
+complete -c signboxtools -n '__signboxtools_after routing' -a check -d 'Проверить конфиг без sudo'
+complete -c signboxtools -n '__signboxtools_after routing' -a apply -d 'Применить маршрутизацию'
+complete -c signboxtools -n '__signboxtools_after routing show; or __signboxtools_after routing refresh; or __signboxtools_after routing check; or __signboxtools_after routing apply' -a '(command signboxtools routing list)'
+
+function __signboxtools_routing_option
+    set -l words (commandline -opc)
+    contains -- "$words[2]" apply build; and not contains -- --routing $words
+end
+
+complete -c signboxtools -n __signboxtools_routing_option -l routing -r -a '(command signboxtools routing list)' -d 'Профиль маршрутизации'
+complete -c signboxtools -n 'set -l words (commandline -opc); test "$words[2] $words[3]" = "routing check"' -l vpn -r -a '(__signboxtools_profiles)' -d 'VPN-профиль для проверки'
 
 complete -c signboxtools -n '__signboxtools_after subscription' -a list -d 'Имена подписок'
 complete -c signboxtools -n '__signboxtools_after subscription' -a add -d 'Добавить или заменить ссылку'

@@ -1,6 +1,7 @@
 """Small root transaction passed to the system Python by the CLI."""
 
 import base64
+import copy
 import fcntl
 import grp
 import hashlib
@@ -21,6 +22,7 @@ RELAY_NAME = "00-signboxtools-probe.json"
 RELAY_TAG = "signboxtools-probe"
 BACKUPS = Path("/var/backups/sign-box")
 RULES = Path("/var/lib/sign-box/rules")
+PRIVATE_RULE_TAG = "sbt-routing-private"
 SERVICE = "sing-box"
 PROBE = "https://example.com/"
 
@@ -115,10 +117,28 @@ def materialize(config, assets):
             RULES.mkdir(mode=0o755, parents=True, exist_ok=True)
         finally:
             os.umask(mask)
-        target = RULES / key
-        if not target.exists():
+        target = rule_path(rule)
+        if rule.get("tag") == PRIVATE_RULE_TAG:
+            owner = new_config_owner()
+            target.parent.mkdir(mode=0o750, exist_ok=True)
+            os.chown(target.parent, *owner)
+            os.chmod(target.parent, 0o750)
+            write_atomic(target, content, 0o640, owner)
+        elif not target.exists():
             write_atomic(target, content, 0o644)
-        rule["path"] = str(target)
+
+
+def rule_path(rule):
+    directory = RULES / "private" if rule.get("tag") == PRIVATE_RULE_TAG else RULES
+    return directory / rule["path"]
+
+
+def render_installed(config):
+    installed = copy.deepcopy(config)
+    for rule in installed.get("route", {}).get("rule_set", []):
+        if rule.get("type") == "local":
+            rule["path"] = str(rule_path(rule))
+    return (json.dumps(installed, indent=2) + "\n").encode()
 
 
 def relay_config(credentials):
@@ -225,7 +245,7 @@ def apply(payload):
         raise ValueError("The service is changing state. Run apply again.")
     config = payload["config"]
     materialize(config, payload["assets"])
-    candidate = (json.dumps(config, indent=2) + "\n").encode()
+    candidate = render_installed(config)
     if original is not None:
         info = LIVE.stat()
         mode, owner = info.st_mode & 0o777, (info.st_uid, info.st_gid)
