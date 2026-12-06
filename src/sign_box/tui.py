@@ -99,12 +99,12 @@ class ApplyConfirm(ModalScreen[bool]):
         self.label = label
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="confirm"):
-            yield Static(Text(f"Apply {self.label}?"), id="confirm-title")
-            yield Static("Checks the profile and may prompt for sudo.")
-            with Horizontal():
-                yield Button("Cancel", id="cancel")
-                yield Button("Apply", id="accept", variant="primary")
+        with Vertical(classes="dialog"):
+            yield Static(Text(f"Apply {self.label}?"), classes="dialog-title")
+            yield Static("May prompt for sudo.", classes="dialog-hint")
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Cancel", id="cancel", compact=True)
+                yield Button("Apply", id="accept", variant="primary", compact=True)
 
     def on_mount(self):
         self.query_one("#cancel", Button).focus()
@@ -127,13 +127,14 @@ class AddChoice(ModalScreen[str | None]):
     ]
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="add-panel"):
-            yield Static("Add")
+        with Vertical(classes="dialog choice-dialog"):
+            yield Static("Add", classes="dialog-title")
             yield OptionList(
-                Option("Add subscription", id="sub"),
-                Option("Add profile from link", id="config"),
+                Option("Subscription", id="sub"),
+                Option("Profile from link", id="config"),
+                compact=True,
             )
-            yield Static("Enter Choose   Esc Cancel")
+            yield Static("Enter Select · Esc Cancel", classes="dialog-hint")
 
     def on_mount(self):
         options = self.query_one(OptionList)
@@ -164,15 +165,15 @@ class AddLink(ModalScreen[str | None]):
         self.saving = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="add-panel"):
+        with Vertical(classes="dialog"):
             subscription = self.kind == "sub"
-            yield Static("Add subscription" if subscription else "Add profile")
+            yield Static("Add subscription" if subscription else "Add profile", classes="dialog-title")
             placeholder = "HTTPS subscription URL" if subscription else "VLESS or Hysteria2 link"
-            yield Input(placeholder=placeholder, password=True, id="add-link")
-            yield Static("", id="add-result", markup=False)
-            with Horizontal():
-                yield Button("Back", id="add-back")
-                yield Button("Save", id="add-save", variant="primary")
+            yield Input(placeholder=placeholder, password=True, id="add-link", compact=True)
+            yield Static(id="add-result", markup=False)
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Back", id="add-back", compact=True)
+                yield Button("Save", id="add-save", variant="primary", compact=True)
 
     def on_mount(self):
         self.query_one(Input).focus()
@@ -193,6 +194,7 @@ class AddLink(ModalScreen[str | None]):
         field = self.query_one(Input)
         link = field.value.strip()
         message = self.query_one("#add-result", Static)
+        message.display = True
         if not link:
             message.update("Paste a link to continue.")
             return
@@ -232,13 +234,24 @@ class SignBoxApp(App):
     #keys { width: 1fr; height: 1; }
     #version { width: auto; height: 1; color: $text-muted; }
     ApplyConfirm, AddChoice, AddLink { align: center middle; }
-    #confirm, .add-panel { width: 58; max-width: 94%; height: auto; border: solid $primary; padding: 1 2; }
-    .add-panel OptionList { height: 4; }
-    .add-panel Horizontal { height: auto; }
-    .add-panel Button { margin-right: 1; }
-    #confirm-title { text-style: bold; }
-    #confirm Horizontal { height: auto; margin-top: 1; }
-    #confirm Button { margin-right: 1; }
+    .dialog {
+        width: 46;
+        max-width: 94%;
+        height: auto;
+        border: round $primary;
+        padding: 0 1;
+        background: $surface;
+    }
+    .choice-dialog { width: 30; }
+    .dialog-title { text-style: bold; }
+    .dialog-hint { color: $text-muted; }
+    .dialog OptionList, .dialog OptionList:focus { height: 2; border: none; padding: 0; background: transparent; }
+    .dialog OptionList > .option-list--option-highlighted { text-style: bold reverse; }
+    .dialog-actions { height: 1; align-horizontal: right; }
+    .dialog Button { border: none; height: 1; min-width: 0; width: auto; padding: 0 1; margin-left: 1; }
+    .dialog Button:focus { text-style: bold reverse; }
+    #add-link, #add-link:focus { height: 1; border: none; padding: 0 1; background: $boost; }
+    #add-result { display: none; height: auto; }
     """
     BINDINGS: ClassVar = [
         Binding("j,down", "move(1)", "Down"),
