@@ -55,6 +55,39 @@ class CatalogTests(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True):
                 self.assertEqual(Paths.current().subscriptions(), {"fixture": "https://example.com/feed"})
 
+    def test_add_sub_and_config_are_noninteractive_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            env = os.environ | {f"XDG_{kind}_HOME": str(root / kind) for kind in ("CONFIG", "CACHE", "STATE")}
+            cli = ["python", "-m", "sign_box"]
+            url = "https://provider.example/private-token"
+            name = subprocess.check_output(
+                cli + ["add", "sub", url],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+            self.assertEqual(name, "provider-example")
+            self.assertFalse((root / "CACHE").exists())
+            link = LINK.decode()
+            identifier = subprocess.check_output(
+                cli + ["add", "config", link],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+            self.assertEqual(identifier, "hysteria2-42800cad442c")
+            with patch.dict(os.environ, env, clear=True):
+                paths = Paths.current()
+                self.assertEqual(paths.add_subscription(url), name)
+                self.assertEqual(paths.add_profile(link.replace("#Example", "#New")), identifier)
+                self.assertEqual(len(list(paths.profiles())), 1)
+                self.assertEqual(next(paths.profiles())[1], "Example")
+                self.assertEqual(paths.profile(identifier)["outbounds"][0]["type"], "hysteria2")
+                self.assertEqual(
+                    paths.add_subscription("https://provider.example/another"), "provider-example-2"
+                )
+
     @unittest.skipUnless(shutil.which("sing-box") and shutil.which("curl"), "requires sing-box and curl")
     def test_real_socks_probe_with_local_http(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

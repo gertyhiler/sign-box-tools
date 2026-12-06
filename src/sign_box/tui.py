@@ -13,7 +13,8 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Input, Static
+from textual.widgets import Button, DataTable, Input, OptionList, Static
+from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerState
 
 from sign_box import runtime
@@ -118,6 +119,104 @@ class ApplyConfirm(ModalScreen[bool]):
         self.dismiss(True)
 
 
+class AddChoice(ModalScreen[str | None]):
+    BINDINGS: ClassVar = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("j", "move(1)", "Down"),
+        Binding("k", "move(-1)", "Up"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="add-panel"):
+            yield Static("Add")
+            yield OptionList(
+                Option("Add subscription", id="sub"),
+                Option("Add profile from link", id="config"),
+            )
+            yield Static("Enter Choose   Esc Cancel")
+
+    def on_mount(self):
+        options = self.query_one(OptionList)
+        options.highlighted = 0
+        options.focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected):
+        self.dismiss(event.option_id)
+
+    def action_move(self, delta):
+        options = self.query_one(OptionList)
+        if delta > 0:
+            options.action_cursor_down()
+        else:
+            options.action_cursor_up()
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
+class AddLink(ModalScreen[str | None]):
+    BINDINGS: ClassVar = [Binding("escape", "back", "Back")]
+
+    def __init__(self, paths, kind):
+        super().__init__()
+        self.paths = paths
+        self.kind = kind
+        self.saving = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="add-panel"):
+            subscription = self.kind == "sub"
+            yield Static("Add subscription" if subscription else "Add profile")
+            placeholder = "HTTPS subscription URL" if subscription else "VLESS or Hysteria2 link"
+            yield Input(placeholder=placeholder, password=True, id="add-link")
+            yield Static("", id="add-result", markup=False)
+            with Horizontal():
+                yield Button("Back", id="add-back")
+                yield Button("Save", id="add-save", variant="primary")
+
+    def on_mount(self):
+        self.query_one(Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted):
+        event.stop()
+        self.save()
+
+    def on_button_pressed(self, event: Button.Pressed):
+        if event.button.id == "add-save":
+            self.save()
+        else:
+            self.action_back()
+
+    def save(self):
+        if self.saving:
+            return
+        field = self.query_one(Input)
+        link = field.value.strip()
+        message = self.query_one("#add-result", Static)
+        if not link:
+            message.update("Paste a link to continue.")
+            return
+        self.saving = True
+        message.update("Saving…")
+        field.disabled = True
+        save = self.paths.add_subscription if self.kind == "sub" else self.paths.add_profile
+        self.run_worker(lambda: save(link), thread=True, exit_on_error=False)
+
+    def on_worker_state_changed(self, event: Worker.StateChanged):
+        if event.state == WorkerState.SUCCESS:
+            self.dismiss(event.worker.result)
+        elif event.state == WorkerState.ERROR:
+            self.saving = False
+            field = self.query_one(Input)
+            field.disabled = False
+            field.focus()
+            self.query_one("#add-result", Static).update(str(event.worker.error))
+
+    def action_back(self):
+        if not self.saving:
+            self.dismiss(None)
+
+
 class SignBoxApp(App):
     TITLE = "signboxtools"
     ENABLE_COMMAND_PALETTE = False
@@ -131,8 +230,11 @@ class SignBoxApp(App):
     #notice, #keys { height: 1; padding: 0 1; }
     #notice { text-style: bold; }
     #keys { border-top: solid $primary; height: 2; }
-    ApplyConfirm { align: center middle; }
-    #confirm { width: 58; max-width: 94%; height: auto; border: solid $primary; padding: 1 2; }
+    ApplyConfirm, AddChoice, AddLink { align: center middle; }
+    #confirm, .add-panel { width: 58; max-width: 94%; height: auto; border: solid $primary; padding: 1 2; }
+    .add-panel OptionList { height: 4; }
+    .add-panel Horizontal { height: auto; }
+    .add-panel Button { margin-right: 1; }
     #confirm-title { text-style: bold; }
     #confirm Horizontal { height: auto; margin-top: 1; }
     #confirm Button { margin-right: 1; }
@@ -142,10 +244,10 @@ class SignBoxApp(App):
         Binding("k,up", "move(-1)", "Up"),
         Binding("h,left", "collapse", "Collapse"),
         Binding("l,right", "expand", "Expand"),
-        Binding("enter", "toggle_group", "Toggle group"),
+        Binding("enter", "activate_row", "Apply / Toggle group", priority=True),
         Binding("/", "search", "Search"),
         Binding("p", "ping", "Ping"),
-        Binding("a", "apply_profile", "Apply"),
+        Binding("a", "add", "Add"),
         Binding("r", "refresh_subscription", "Refresh"),
         Binding("s", "toggle_service", "Start / Stop"),
         Binding("q", "quit", "Quit"),
@@ -298,9 +400,9 @@ class SignBoxApp(App):
     def render_keys(self):
         key = self.selected()
         toggle = {"active": "s Stop", "inactive": "s Start", "failed": "s Start"}
-        keys = [toggle.get(self.service, "s Start / Stop"), "/ Search", "q / Esc Quit"]
+        keys = ["a Add", toggle.get(self.service, "s Start / Stop"), "/ Search", "q / Esc Quit"]
         if key in self.profiles:
-            keys = ["p Ping", "a Apply", *keys]
+            keys = ["p Ping", "Enter Apply", *keys]
         elif key.startswith("group:") and key[6:] in self.subscriptions:
             keys = ["r Refresh", *keys]
         self.query_one("#keys", Static).update("   ".join(keys))
@@ -318,7 +420,7 @@ class SignBoxApp(App):
         self.query_one("#notice", Static).update(Text(message.splitlines()[0] if message else ""))
 
     def check_action(self, action, _parameters):
-        return not isinstance(self.screen, ApplyConfirm) and (not self.search_open or action == "escape")
+        return not isinstance(self.screen, ModalScreen) and (not self.search_open or action == "escape")
 
     def action_move(self, delta):
         if self.table.row_count:
@@ -338,13 +440,37 @@ class SignBoxApp(App):
             self.collapsed.discard(key[6:])
             self.render_profiles()
 
-    def action_toggle_group(self):
+    def action_activate_row(self):
         key = self.selected()
-        if key.startswith("group:") and key[6:] in self.collapsed:
-            self.action_expand()
-        else:
-            if key.startswith("group:"):
+        if key.startswith("group:"):
+            if key[6:] in self.collapsed:
+                self.action_expand()
+            else:
                 self.action_collapse()
+        elif key in self.profiles:
+            self.action_apply_profile()
+
+    def action_add(self):
+        self.push_screen(AddChoice(), self.open_add_link)
+
+    def open_add_link(self, kind):
+        if kind:
+            self.push_screen(AddLink(self.paths, kind), lambda saved: self.show_added(kind, saved))
+
+    def show_added(self, kind, identifier):
+        if identifier is None:
+            self.action_add()
+            return
+        self.filter_text = ""
+        group = identifier if kind == "sub" else ""
+        self.collapsed.discard(group)
+        self.reload_profiles()
+        if kind == "sub":
+            self.render_profiles("group:" + group)
+            self.refresh_subscription(group)
+        else:
+            self.render_profiles(identifier)
+            self.notice(f"{identifier}: saved")
 
     def action_search(self):
         self.search_open = True
@@ -408,8 +534,9 @@ class SignBoxApp(App):
         key = self.selected()
         if not key.startswith("group:") or key[6:] not in self.subscriptions:
             return
-        group = key[6:]
+        self.refresh_subscription(key[6:])
 
+    def refresh_subscription(self, group):
         def refresh():
             messages = []
             sync(self.paths, group, None, report=lambda message, error=False: messages.append(message))

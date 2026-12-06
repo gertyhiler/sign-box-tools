@@ -8,6 +8,9 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from sign_box.subscriptions import LINK, catalog
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 ID = re.compile(r"[0-9a-f]{12}")
@@ -92,20 +95,64 @@ class Paths:
             entries[parts[0]] = parts[1]
         return entries
 
-    def update_subscription(self, name, url=None):
+    def write_subscription(self, name, url):
         path = self.subscription_file
+        lines = path.read_text().splitlines() if path.is_file() else []
+        lines = [line for line in lines if (line.split() or [""])[0] != name]
+        if url is not None:
+            lines.append(f"{name} {url}")
+        atomic_write(path, ("\n".join(lines) + "\n").encode())
+
+    def update_subscription(self, name, url=None):
         with self.subscription_lock():
             entries = self.subscriptions()
-            catalog = self.catalogs / f"{name}.json"
-            if url is None and name not in entries and not catalog.is_file():
+            cached = self.catalogs / f"{name}.json"
+            if url is None and name not in entries and not cached.is_file():
                 raise ValueError(f"Unknown subscription: {name}")
-            lines = path.read_text().splitlines() if path.is_file() else []
-            lines = [line for line in lines if (line.split() or [""])[0] != name]
-            if url is not None:
-                lines.append(f"{name} {url}")
-            atomic_write(path, ("\n".join(lines) + "\n").encode())
+            self.write_subscription(name, url)
             if url is None:
-                catalog.unlink(missing_ok=True)
+                cached.unlink(missing_ok=True)
+
+    def add_subscription(self, url):
+        try:
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").encode("idna").decode()
+            port = parsed.port
+        except ValueError:
+            raise ValueError("Expected a valid HTTPS subscription URL.") from None
+        if not URL.fullmatch(url) or not host or port == 0:
+            raise ValueError("Expected a valid HTTPS subscription URL.")
+        base = re.sub(r"[^a-z0-9]+", "-", host.lower()).strip("-")[:56].rstrip("-") or "subscription"
+        with self.subscription_lock():
+            entries = self.subscriptions()
+            for name, existing in entries.items():
+                if existing == url:
+                    return name
+            name = base
+            suffix = 2
+            while name in entries or (self.catalogs / f"{name}.json").exists():
+                name = f"{base}-{suffix}"
+                suffix += 1
+            self.write_subscription(name, url)
+            return name
+
+    def add_profile(self, link):
+        if not LINK.fullmatch(link):
+            raise ValueError("Expected a single Hysteria2 or VLESS TCP profile link.")
+        try:
+            entries, _ = catalog(link.encode())
+        except ValueError:
+            raise ValueError("Invalid or unsupported profile link.") from None
+        key, entry = next(iter(entries.items()))
+        protocol = entry["config"]["outbounds"][0]["type"]
+        identifier = f"{protocol}-{key}"
+        path = self.config / "profiles" / f"{identifier}.json"
+        with self.subscription_lock():
+            if not path.is_file():
+                atomic_write(path, json_bytes(entry))
+            elif read_json(path).get("config") != entry["config"]:
+                raise ValueError(f"A different local profile already uses ID {identifier}.")
+        return identifier
 
     def profile(self, identifier):
         source, separator, key = identifier.partition("/")
@@ -115,14 +162,16 @@ class Paths:
         try:
             if separator:
                 return read_json(self.catalogs / f"{source}.json")[key]["config"]
-            return read_json(self.config / "profiles" / f"{source}.json")
+            entry = read_json(self.config / "profiles" / f"{source}.json")
+            return entry.get("config", entry)
         except (FileNotFoundError, KeyError):
             raise ValueError(f"Unknown profile: {identifier}") from None
 
     def profiles(self):
         for path in sorted((self.config / "profiles").glob("*.json")):
             if NAME.fullmatch(path.stem):
-                yield path.stem, "", read_json(path)
+                entry = read_json(path)
+                yield path.stem, entry.get("label", ""), entry.get("config", entry)
         for path in sorted(self.catalogs.glob("*.json")):
             if NAME.fullmatch(path.stem):
                 for key, entry in sorted(read_json(path).items()):

@@ -7,7 +7,7 @@ from textual.widgets import Input, Static
 
 from sign_box import runtime
 from sign_box.storage import Paths, atomic_write, json_bytes
-from sign_box.tui import ApplyConfirm, Settings, SignBoxApp
+from sign_box.tui import AddChoice, AddLink, ApplyConfirm, Settings, SignBoxApp
 
 
 class TerminalTests(unittest.IsolatedAsyncioTestCase):
@@ -76,12 +76,12 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.press("r")
                 await pilot.pause()
                 self.assertEqual(refresh.call_args.args[:3], (self.paths, "provider", None))
-                await pilot.press("j", "a")
+                await pilot.press("j", "enter")
                 self.assertIsInstance(self.app.screen, ApplyConfirm)
                 await pilot.press("escape")
                 self.assertNotIsInstance(self.app.screen, ApplyConfirm)
                 prepare.assert_not_called()
-                await pilot.press("a", "y")
+                await pilot.press("enter", "y")
                 await pilot.pause()
                 prepare.assert_called_once_with(self.paths, self.first)
                 finish.assert_called_once_with(self.paths, self.first, {"fake": True})
@@ -105,6 +105,42 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.press("s")
                 self.assertEqual(privileged.call_count, 2)
                 self.assertEqual(suspend.call_count, 2)
+
+    async def test_add_menu_imports_a_profile_and_preserves_apply_binding(self):
+        async with self.app.run_test() as pilot:
+            await pilot.press("enter")
+            self.assertEqual(self.app.table.row_count, 1)
+            await pilot.press("enter", "a")
+            self.assertIsInstance(self.app.screen, AddChoice)
+            await pilot.press("j", "enter")
+            self.assertIsInstance(self.app.screen, AddLink)
+            field = self.app.screen.query_one(Input)
+            self.assertTrue(field.password)
+            field.value = "unrecognized"
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIn("Expected", str(self.app.screen.query_one("#add-result", Static).content))
+            field.value = "hy2://pass@example.com:443#Imported"
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertNotIsInstance(self.app.screen, AddLink)
+            identifier = self.app.selected()
+            self.assertTrue(identifier.startswith("hysteria2-"))
+            self.assertIn("Imported", self.app.table.get_row(identifier)[0].plain)
+            await pilot.press("enter")
+            self.assertIsInstance(self.app.screen, ApplyConfirm)
+
+    async def test_add_subscription_queues_a_refresh(self):
+        with patch("sign_box.tui.sync") as refresh:
+            async with self.app.run_test() as pilot:
+                await pilot.press("a", "enter")
+                self.assertIsInstance(self.app.screen, AddLink)
+                self.app.screen.query_one(Input).value = "https://feed.example/path"
+                await pilot.press("enter")
+                await pilot.pause()
+                self.assertEqual(self.app.selected(), "group:feed-example")
+                self.assertIn("feed-example", self.paths.subscriptions())
+                self.assertEqual(refresh.call_args.args[:3], (self.paths, "feed-example", None))
 
     def test_xdg_settings(self):
         self.assertTrue(Settings.load(self.paths).nerd_icons)

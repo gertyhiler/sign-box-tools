@@ -2,7 +2,6 @@
 
 import argparse
 import base64
-import getpass
 import hashlib
 import os
 import subprocess
@@ -20,8 +19,9 @@ from sign_box.subscriptions import LIMIT, catalog
 HELP = """Run without arguments in a terminal to open the interactive TUI.
 
 Examples:
-  signboxtools subscription add provider
-  signboxtools sync provider
+  signboxtools add sub 'https://provider.example/feed'
+  signboxtools sync provider-example
+  signboxtools add config 'hy2://password@proxy.example:443#Example'
   signboxtools list "example city"
   signboxtools test ID
   signboxtools apply ID
@@ -61,6 +61,10 @@ def arguments():
     sync = commands.add_parser("sync", help="refresh subscriptions")
     sync.add_argument("name", nargs="?")
     sync.add_argument("--from", dest="source", metavar="FILE", help="'-' reads the feed from stdin")
+    add = commands.add_parser("add", help="save one subscription or profile link")
+    kinds = add.add_subparsers(dest="kind", required=True)
+    kinds.add_parser("sub", help="save a subscription URL").add_argument("link", metavar="URL")
+    kinds.add_parser("config", help="import a single profile URI").add_argument("link", metavar="URI")
     subscription = commands.add_parser("subscription", help="manage subscription URLs")
     actions = subscription.add_subparsers(dest="action", required=True)
     actions.add_parser("list", help="print subscription names")
@@ -85,11 +89,9 @@ def manage_subscription(paths, args):
     name = validate_name(args.name)
     url = None
     if args.action == "add":
-        url = (
-            getpass.getpass("HTTPS subscription URL: ")
-            if sys.stdin.isatty()
-            else sys.stdin.readline().strip()
-        )
+        if sys.stdin.isatty():
+            raise ValueError("Pipe the URL to this command or use signboxtools add sub URL.")
+        url = sys.stdin.readline().strip()
         if not URL.fullmatch(url):
             raise ValueError("Expected an HTTPS subscription URL.")
     paths.update_subscription(name, url)
@@ -280,6 +282,8 @@ def dispatch(parser, args, paths):
         if status == 0:
             print(runtime.service_state())
         return status
+    elif command == "add":
+        print(paths.add_subscription(args.link) if args.kind == "sub" else paths.add_profile(args.link))
     elif command == "subscription":
         manage_subscription(paths, args)
     elif command == "sync":

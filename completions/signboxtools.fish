@@ -33,6 +33,7 @@ complete -c signboxtools -n '__signboxtools_after' -a probe-relay -d 'Включ
 complete -c signboxtools -n '__signboxtools_after' -a status -d 'Состояние туннеля и HTTPS'
 complete -c signboxtools -n '__signboxtools_after' -a test -d 'Проверить профиль через SOCKS'
 complete -c signboxtools -n '__signboxtools_after' -a build -d 'Собрать конфиг'
+complete -c signboxtools -n '__signboxtools_after' -a add -d 'Добавить подписку или профиль'
 complete -c signboxtools -n '__signboxtools_after' -a apply -d 'Применить профиль'
 complete -c signboxtools -n '__signboxtools_after' -a start -d 'Запустить туннель'
 complete -c signboxtools -n '__signboxtools_after' -a stop -d 'Остановить туннель'
@@ -47,3 +48,6 @@ complete -c signboxtools -n '__signboxtools_after subscription add; or __signbox
 complete -c signboxtools -n '__signboxtools_after test' -l all -d 'Проверить все профили'
 complete -c signboxtools -n '__signboxtools_after test; or __signboxtools_after build; or __signboxtools_after apply' -a '(__signboxtools_profiles)'
 complete -c signboxtools -n __signboxtools_sync_from -l from -r -F -a '-' -d 'Импортировать из файла или stdin'
+
+complete -c signboxtools -n '__signboxtools_after add' -a sub -d 'Добавить URL подписки'
+complete -c signboxtools -n '__signboxtools_after add' -a config -d 'Добавить ссылку профиля'

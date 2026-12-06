@@ -27,7 +27,8 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `j` / `↓`, `k` / `↑` | Select a row |
 | `h` / `←`, `l` / `→` | Collapse or expand the group. From a profile, `h` returns to its group |
 | `p` | Measure HTTPS time to first byte through the selected profile |
-| `a` | Confirm and apply the selected profile |
+| `a` | Open the menu to add a subscription or a profile link |
+| `Enter` | Confirm applying a profile or toggle a subscription group |
 | `r` | Refresh the selected subscription |
 | `s` | Stop the running service or start it with the installed profile (sudo) |
 | `/` | Filter by name, ID, endpoint or subscription |
@@ -65,8 +66,9 @@ IPv6 text. Nerd icons use the font selected in your terminal.
 ## Profiles and subscriptions
 
 ```bash
-signboxtools subscription add provider
-signboxtools sync provider
+signboxtools add sub 'https://provider.example/feed'
+signboxtools sync provider-example
+signboxtools add config 'hy2://password@proxy.example:443#Example'
 signboxtools list "example city"
 signboxtools test PROFILE_ID
 signboxtools build PROFILE_ID
@@ -74,7 +76,7 @@ signboxtools apply PROFILE_ID
 signboxtools status
 ```
 
-Paste the subscription URL at the hidden prompt. `sync` accepts HTTPS feeds or a local file with `--from FILE` (use `-` for standard input). Plain text and Base64 feeds containing Hysteria2 and VLESS TCP URIs are supported. Invalid updates leave the previous cache in place.
+The `add` commands save the link and print its subscription name or profile ID. Use `sync` separately to fetch a feed. In the TUI, the link field is masked and adding a subscription queues a refresh. The legacy `subscription add NAME` accepts a URL piped on stdin. `sync` accepts HTTPS feeds or a local file with `--from FILE` (use `-` for standard input). Plain text and Base64 feeds containing Hysteria2 and VLESS TCP URIs are supported. Invalid updates leave the previous cache in place.
 
 `test` measures the installed profile through its live route and candidates through a temporary SOCKS without sudo. For a candidate with TUN active, enable the probe relay first. `apply` validates the config, tests the candidate, starts the service, and checks HTTPS. On failure it restores the previous config and service state. `start` and `stop` manage the service using the installed config.
 
