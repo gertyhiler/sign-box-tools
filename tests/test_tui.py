@@ -6,6 +6,7 @@ from unittest.mock import patch
 from textual.widgets import Input, Static
 
 from sign_box import runtime
+from sign_box.cli import VERSION
 from sign_box.storage import Paths, atomic_write, json_bytes
 from sign_box.tui import AddChoice, AddLink, ApplyConfirm, Settings, SignBoxApp
 
@@ -50,6 +51,10 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
             async with self.app.run_test(size=(100, 26)) as pilot:
                 await pilot.pause()
                 self.assertEqual(self.app.selected(), "group:provider")
+                footer = self.app.query_one("#footer")
+                version = self.app.query_one("#version", Static)
+                self.assertEqual(version.content, f"v{VERSION}")
+                self.assertEqual(version.region.right, footer.region.right - 1)
                 self.assertTrue(self.app.no_color)
                 self.assertIn("[-]", self.app.table.get_row("group:provider")[0].plain)
                 self.assertIn("active", self.app.table.get_row(self.first)[0].plain)

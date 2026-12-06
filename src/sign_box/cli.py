@@ -16,6 +16,8 @@ from sign_box.service import stat_guard
 from sign_box.storage import URL, Paths, atomic_write, json_bytes, read_json, validate_name
 from sign_box.subscriptions import LIMIT, catalog
 
+VERSION = version("sign-box")
+
 HELP = """Run without arguments in a terminal to open the interactive TUI.
 
 Examples:
@@ -39,7 +41,7 @@ def arguments():
         epilog=HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", action="version", version=f"signboxtools {version('sign-box')}")
+    parser.add_argument("--version", action="version", version=f"signboxtools {VERSION}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     commands.add_parser("help", help="show this help")
     commands.add_parser("status", help="show the installed profile and verify HTTPS")

@@ -18,7 +18,7 @@ from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerState
 
 from sign_box import runtime
-from sign_box.cli import finish_apply, prepare_apply, probe_failure, sync
+from sign_box.cli import VERSION, finish_apply, prepare_apply, probe_failure, sync
 from sign_box.storage import read_json
 
 DEFAULT_PALETTE = {"accent": "#89b4fa", "success": "#a6e3a1", "error": "#f38ba8", "pending": "#f9e2af"}
@@ -227,9 +227,10 @@ class SignBoxApp(App):
     #profiles > .datatable--cursor { text-style: reverse bold; }
     #search { display: none; }
     #search.visible { display: block; height: 3; margin: 0 1; }
-    #notice, #keys { height: 1; padding: 0 1; }
-    #notice { text-style: bold; }
-    #keys { border-top: solid $primary; height: 2; }
+    #notice { height: 1; padding: 0 1; text-style: bold; }
+    #footer { border-top: solid $primary; height: 2; padding: 0 1; }
+    #keys { width: 1fr; height: 1; }
+    #version { width: auto; height: 1; color: $text-muted; }
     ApplyConfirm, AddChoice, AddLink { align: center middle; }
     #confirm, .add-panel { width: 58; max-width: 94%; height: auto; border: solid $primary; padding: 1 2; }
     .add-panel OptionList { height: 4; }
@@ -288,7 +289,9 @@ class SignBoxApp(App):
         yield Input(placeholder="Filter by name, ID, endpoint, or subscription", id="search")
         yield DataTable(id="profiles", cursor_type="row", zebra_stripes=True)
         yield Static(id="notice", markup=False)
-        yield Static(id="keys", markup=False)
+        with Horizontal(id="footer"):
+            yield Static(id="keys", markup=False)
+            yield Static(f"v{VERSION}", id="version", markup=False)
 
     @property
     def table(self):
