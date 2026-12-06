@@ -158,7 +158,7 @@ class ChoiceDialog(ModalScreen[str | None]):
 
 class AddChoice(ChoiceDialog):
     def __init__(self):
-        super().__init__("Add", [Option("Subscription", id="sub"), Option("Profile from link", id="config")])
+        super().__init__("Add", [Option("Subscription", id="sub"), Option("Config from link", id="config")])
 
 
 class AddLink(ModalScreen[str | None]):
