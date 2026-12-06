@@ -3,12 +3,15 @@
 
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
+from docs_links import is_project_document
+from staged import ROOTS
 from test_project import STANDARD_TESTS
 
 SOURCE_TESTS = {
@@ -56,8 +59,7 @@ def check_dependencies(root, candidate):
 
 
 def check(root, candidate, paths):
-    project_docs = {"README.md", "AGENTS.md", ".agents/AGENTS.md"}
-    if any(name.endswith(".md") and (name in project_docs or name.startswith("docs/")) for name in paths):
+    if any(is_project_document(name) or not (candidate / name).exists() for name in paths):
         run(sys.executable, "scripts/checks/docs_links.py", cwd=candidate)
     for name in sorted(paths):
         if not (candidate / name).is_file():
@@ -65,6 +67,8 @@ def check(root, candidate, paths):
         if name.startswith(".githooks/") or (name.startswith("scripts/checks/") and name.endswith(".sh")):
             run("sh", "-n", name, cwd=candidate)
         elif name.startswith("completions/") and name.endswith(".fish"):
+            if not shutil.which("fish"):
+                raise ValueError("Install Fish to check the changed completion script.")
             run("fish", "-n", name, cwd=candidate)
 
     tests = tests_for(paths)
@@ -72,9 +76,7 @@ def check(root, candidate, paths):
     python_files = sorted(
         name
         for name in paths
-        if name.endswith(".py")
-        and name.startswith(("src/", "tests/", "scripts/"))
-        and (candidate / name).is_file()
+        if name.endswith(".py") and name.startswith(ROOTS) and (candidate / name).is_file()
     )
     if not (tests or python_files or hooks_changed):
         return

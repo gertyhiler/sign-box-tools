@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a defect in the CLI, terminal UI, or sing-box integration
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for ordinary defects. Follow the [security policy](https://github.com/gertyhiler/sign-box-tools/blob/main/SECURITY.md) to report a vulnerability privately.
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include the relevant error message or result, with sensitive values removed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command or TUI keys. Use synthetic profiles, subscription URLs and routing examples. Remove credentials, private addresses and hostnames from logs or images.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: signboxtools version, sing-box version and operating system
+      placeholder: signboxtools 0.6.2, sing-box 1.13.12, Ubuntu on WSL 2
+    validations:
+      required: true
+  - type: textarea
+    id: runtime
+    attributes:
+      label: Runtime details
+      description: For connection or service bugs, say whether the sing-box service was active and whether the check used the installed connection, TUN, or a candidate profile with the probe relay.

@@ -96,11 +96,14 @@ class GitHooks(unittest.TestCase):
         self.put(".venv/bin/.keep", "")
         (self.local / ".venv/bin/ruff").symlink_to(ruff)
         self.put("src/demo.py", "value=1\n")
-        self.git("add", "src/demo.py")
+        vendored = ".agents/skills/example/scripts/check.py"
+        self.put(vendored, "value=1\n")
+        self.git("add", "src/demo.py", vendored)
         self.put("src/demo.py", "value=2\n")
         self.git("commit", "-qm", "fix: update fixture")
         self.assertEqual(self.git("show", "HEAD:src/demo.py").stdout, "value = 1\n")
         self.assertEqual((self.local / "src/demo.py").read_text(), "value=2\n")
+        self.assertEqual(self.git("show", f"HEAD:{vendored}").stdout, "value=1\n")
 
     def test_first_and_subsequent_docs_push(self):
         self.seed()
@@ -111,6 +114,78 @@ class GitHooks(unittest.TestCase):
         self.commit("notes/read me.md", "# Updated\n")
         self.push("docs", paths=["notes/read me.md"])
         self.assertEqual((self.local / "src/base.go").read_text(), "unstaged changes\n")
+
+    def test_real_docs_gate_reads_outgoing_readme_even_without_dev_dependencies(self):
+        self.put("README.md", "# Guide\n")
+        self.put("AGENTS.md", "# Project\n")
+        self.put(".agents/AGENTS.md", "# Agent setup\n")
+        self.put(".venv/bin/.keep", "")
+        (self.local / ".venv/bin/ruff").symlink_to(Path(sys.executable).parent / "ruff")
+        self.git("add", "README.md", "AGENTS.md", ".agents/AGENTS.md", "scripts/checks/docs_links.py")
+        self.git("commit", "-qm", "docs: seed the documentation fixture")
+        self.git("push", "-q", "origin", "main")
+        shutil.rmtree(self.local / ".venv")
+        shutil.copyfile(PROJECT / "scripts/checks/check_outgoing.py", self.checker)
+
+        self.git("switch", "-qc", "docs")
+        self.commit("README.ru.md", "[Demo](docs/demo.mp4)\n")
+        self.put("docs/demo.mp4", "Unstaged media must not hide the broken link.")
+        result = self.git("push", "-q", "origin", "docs", ok=False)
+        self.assertIn("README.ru.md:1: missing link target docs/demo.mp4", result.stdout + result.stderr)
+        self.git("add", "docs/demo.mp4")
+        self.git("commit", "-qm", "docs: add the referenced media")
+        self.git("push", "-q", "origin", "docs")
+
+        self.git("rm", "docs/demo.mp4")
+        self.git("commit", "-qm", "docs: drop the referenced media")
+        result = self.git("push", "-q", "origin", "docs", ok=False)
+        self.assertIn("README.ru.md:1: missing link target docs/demo.mp4", result.stdout + result.stderr)
+
+    def test_setup_preserves_an_existing_default_hook(self):
+        self.git("config", "--unset", "core.hooksPath")
+        self.put(".git/hooks/pre-commit", "#!/bin/sh\nexit 0\n")
+        (self.local / ".git/hooks/pre-commit").chmod(0o755)
+        result = subprocess.run(
+            ["sh", "scripts/checks/setup-hooks.sh"],
+            cwd=self.local,
+            env=self.env,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"An existing hook is active", result.stderr)
+        self.git("config", "--get", "core.hooksPath", ok=False)
+
+    def test_real_pre_push_runs_candidate_tests_and_blocks_missing_required_cases(self):
+        python = Path(sys.executable)
+        self.put(".venv/bin/.keep", "")
+        (self.local / ".venv/bin/python").symlink_to(python)
+        (self.local / ".venv/bin/ruff").symlink_to(python.parent / "ruff")
+        self.put(".venv/bin/uv", "#!/bin/sh\nexit 0\n")
+        (self.local / ".venv/bin/uv").chmod(0o755)
+        self.env["PATH"] = f"{self.local / '.venv/bin'}:{self.env['PATH']}"
+        self.put("uv.lock", "fixture lock\n")
+        self.put("pyproject.toml", "[tool.ruff]\nline-length = 110\n")
+        self.put("src/sign_box/ipcheck.py", '"""Synthetic IPv4 checker."""\n')
+        passing = (
+            "import unittest\n\n\nclass Fixture(unittest.TestCase):\n    def test_pass(self):\n        pass\n"
+        )
+        self.put("tests/test_ipcheck.py", passing)
+        self.put("tests/test_tui.py", passing)
+        self.git("add", "uv.lock", "pyproject.toml", "src", "tests", "scripts/checks/test_project.py")
+        self.git("commit", "-qm", "test: seed real checker fixture")
+        self.git("push", "-q", "origin", "main")
+        shutil.copyfile(PROJECT / "scripts/checks/check_outgoing.py", self.checker)
+
+        self.git("switch", "-qc", "candidate")
+        self.commit("src/sign_box/ipcheck.py", '"""Updated synthetic IPv4 checker."""\n')
+        self.put("tests/test_tui.py", "raise RuntimeError('unstaged test module must not run')\n")
+        result = self.git("push", "-q", "origin", "candidate")
+        self.assertIn("Ran 2 tests", result.stderr)
+
+        self.commit("tests/test_tui.py", '"""Candidate has no runnable tests."""\n')
+        result = self.git("push", "-q", "origin", "candidate", ok=False)
+        self.assertIn("No tests discovered in test_tui.py", result.stderr)
 
     def test_fast_forward_to_already_published_commit(self):
         self.seed()

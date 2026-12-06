@@ -19,3 +19,19 @@ checks. Use English for public docs and Russian for status reports to the owner.
 | Verification and live diagnosis | [Agent verification](docs/agents/workflows/verification.md), [WSL runbook](docs/runbooks/wsl.md) |
 | Review and release | [Agent review](docs/agents/workflows/review.md), [Delivery](docs/workflows/delivery.md) |
 | Skills, roles and local artifacts | [Agent layer](.agents/AGENTS.md) |
+
+## Agent skills
+
+### Issue tracker
+
+Use the repository's public GitHub Issues for authorized tracker work. See
+[Issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Use the five roles in [Triage labels](docs/agents/triage-labels.md) when triaging.
+
+### Domain docs
+
+This is a single-context project. Start at [Domain docs](docs/agents/domain.md)
+for the glossary and applicable ADRs.

@@ -42,6 +42,8 @@ system where the app runs, since Windows and WSL may use different network paths
 
 Candidate tests under TUN use the authenticated direct relay when configured.
 The operator can explicitly run `signboxtools probe-relay` once to install it
-and restart the service. Applying a VPN or new routing selection uses sudo,
+and restart the service. The sing-box systemd unit must be active and its
+`ExecStart` must load `/etc/sing-box` via `-C` or `--config-directory`.
+Applying a VPN or new routing selection uses sudo,
 then checks system HTTPS and restores the previous configuration if that check
 fails. System configuration backups are under `/var/backups/sign-box`.

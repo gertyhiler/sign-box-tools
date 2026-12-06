@@ -8,11 +8,12 @@ repository is [gertyhiler/sign-box-tools](https://github.com/gertyhiler/sign-box
 The first publication seeds `main` from the reviewed local history. For
 subsequent changes targeting `main`, prepare a draft pull request when
 publication is in scope, record the actual target revision, and run the
-[verification workflow](../../.github/workflows/verify.yml). Review the runtime
-and packaging changes at that revision. The owner approves the candidate before
-release or installation on the target environment. Repeat affected checks if
-the approved tree changes. Report publication, installation and live behavior
-as separate results.
+[verification workflow](../../.github/workflows/verify.yml). Keep the pull
+request in Draft until the candidate has been reviewed, the required checks
+have passed, and the owner has approved the exact candidate SHA and target
+revision. If either changes, return it to Draft, refresh affected evidence and
+obtain approval again. Carry approval and checks through to the tree that will
+be merged. Report publication, installation and live behavior separately.
 
 The Git hooks format only staged project Python, validate commit messages, and
 run checks against outgoing branch trees. Start with `make setup` in the

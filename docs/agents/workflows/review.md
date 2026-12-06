@@ -31,3 +31,10 @@ changed behavior and flag unclear acceptance criteria separately.
 Trace the affected command and interactive entry point, confirm failures keep
 state consistent, and check the transition between unprivileged configuration
 preparation and root-side service operations where applicable.
+
+## Documentation
+
+Compare English and Russian public instructions with the actual CLI, TUI and
+config paths. Resolve local links and anchors, confirm demo fixtures are
+synthetic, and distinguish source versions, CI runs and published releases.
+Use the [documentation index](../../README.md) to check discoverability.

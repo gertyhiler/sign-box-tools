@@ -9,8 +9,8 @@ quality checks live in [scripts/checks](../scripts/checks).
 [SkillsX](https://github.com/gertyhiler/skillsx) manages the
 [project registry](skills.registry.json) and the canonical skill files. Use
 `skillsx verify` (verified with SkillsX 0.2.2) after changing the inventory.
-The project uses the verification, review and workflow documentation skills
-and their dependencies. Run `setup-workflows` to audit project documentation
+The registry includes the mandatory catalog for this project. See the
+[harness workflow](../docs/workflows/harness.md) for provenance and pinned dependencies. Run `setup-workflows` to audit project documentation
 contracts. Project formatters and unit discovery exclude the skill payloads.
 
 The [Codex roles](../.codex/agents) cover codebase exploration, implementation,

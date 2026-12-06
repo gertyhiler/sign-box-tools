@@ -1,6 +1,12 @@
-# Project domain
+# Domain docs
 
-[Architecture](../ARCHITECTURE.md) is the overview for this single CLI
-context. Use the [README](../../README.md) for profile, subscription, routing
-group and diagnostics behavior. Keep site-specific policies in the private
-configuration and use synthetic values in shared docs and tests.
+This repository has one domain, managing a local sing-box installation.
+Read the [root glossary](../../GLOSSARY.md) and the relevant
+[architecture decision records](../adr/README.md) before exploring or proposing
+a change. Use those terms for profiles, tests, issues and user-facing output.
+Call out conflicts with existing decisions in the proposal.
+
+The [architecture](../ARCHITECTURE.md) maps the runtime boundaries. The
+[README](../../README.md) covers normal profile, subscription, routing and
+diagnostics flows. Site-specific policies belong in private settings; use
+synthetic values in shared docs and tests.

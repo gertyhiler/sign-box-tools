@@ -3,8 +3,11 @@ SHELL := /bin/sh
 PREFIX ?= $(HOME)/.local
 FISH_CONFIG ?= $(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME),$(HOME)/.config)/fish
 FISH_COMPLETIONS ?= $(FISH_CONFIG)/completions
+REQUIRE_INTEGRATION ?= 0
+SKILLSX ?= npx --yes @gertyhiler/skillsx@0.2.2
+PYTHON_DIRS := src tests scripts/checks .agents/scripts
 
-.PHONY: help doctor setup worktree-setup dev stop fmt check test verify build install uninstall clean
+.PHONY: help doctor setup worktree-setup dev stop fmt check check-harness test verify build install uninstall clean
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 doctor: ## Diagnose dependencies, checkout setup and Git hooks
@@ -20,16 +23,19 @@ stop: ## Report that this checkout has no managed background processes
 	@echo 'The development TUI runs in the foreground. Close it with q or Esc.' >&2
 	@exit 1
 fmt: ## Format tracked Python source areas
-	uv run --locked ruff format src tests scripts/checks
+	uv run --locked ruff format $(PYTHON_DIRS)
 check: ## Validate formatting, lint, hook syntax and documentation links
-	uv run --locked ruff check src tests scripts/checks
-	uv run --locked ruff format --check src tests scripts/checks
+	uv run --locked ruff check $(PYTHON_DIRS)
+	uv run --locked ruff format --check $(PYTHON_DIRS)
 	python3 scripts/checks/docs_links.py
 	@for hook in .githooks/* scripts/checks/*.sh; do sh -n "$$hook" || exit; done
 	@if command -v fish >/dev/null; then fish -n completions/signboxtools.fish; fi
-test: ## Run the application tests and isolated Git hook fixtures
-	uv run --locked python scripts/checks/test_project.py
+test: ## Run application and Git hook tests (REQUIRE_INTEGRATION=1 forbids skips)
+	uv run --locked python scripts/checks/test_project.py $(if $(filter 1,$(REQUIRE_INTEGRATION)),--require-integration)
 	uv run --locked python scripts/checks/test_hooks.py
+check-harness: ## Verify the SkillsX inventory and workflow docs (Node.js required)
+	$(SKILLSX) verify
+	python3 .agents/skills/processes/setup-workflows/scripts/audit.py --root .
 verify: ## Run check and test in order
 	$(MAKE) check
 	$(MAKE) test

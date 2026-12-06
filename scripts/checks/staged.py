@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOTS = ("src/", "tests/", "scripts/")
+ROOTS = ("src/", "tests/", "scripts/", ".agents/scripts/")
 RUFF = Path(".venv/bin/ruff")
 
 

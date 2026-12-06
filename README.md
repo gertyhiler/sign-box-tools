@@ -1,19 +1,37 @@
 # signboxtools
 
-A Python CLI and terminal UI for managing sing-box profiles, subscriptions, routing groups and IPv4 diagnostics on Linux and WSL with systemd. Licensed under MIT.
+[![Verify and build](https://github.com/gertyhiler/sign-box-tools/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/gertyhiler/sign-box-tools/actions/workflows/verify.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-38a3a5)](LICENSE)
+[![Linux and WSL](https://img.shields.io/badge/runtime-Linux%20%2F%20WSL-514fe1)](docs/runbooks/wsl.md)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-306998)](pyproject.toml)
+
+**English** · [Русский](README.ru.md)
+
+A command-line and terminal UI for managing **sing-box** on Linux and WSL
+with systemd. Switch VPN profiles, compose routing groups, diagnose IPv4 egress,
+and roll back a configuration if the post-apply HTTPS check fails.
+
+![signboxtools terminal demo showing profile navigation, routing and IPv4 diagnostics](docs/media/demo.webp)
+
+[Watch the MP4](docs/media/demo.mp4) · [Reproduce the demo](docs/media/README.md)
+
+[Install](#install) · [Terminal UI](#terminal-ui) · [Routing groups](#routing-groups) · [Documentation](docs/README.md)
 
 ## Install
 
-Install `uv`, GNU Make, `sing-box`, and curl. Service changes also use sudo and the system Python 3 at `/usr/bin/python3`. Build on the target Linux machine or inside WSL.
+Install `uv`, Python 3.11+, GNU Make, `sing-box`, and curl. Service changes also use sudo and the system Python 3 at `/usr/bin/python3`. Build on the target Linux machine or inside WSL.
 
 ```bash
+git clone https://github.com/gertyhiler/sign-box-tools.git
+cd sign-box-tools
 make setup
 make verify
 make install
 signboxtools --help
 ```
 
-The executable defaults to `~/.local/bin/signboxtools`. Fish loads completions from its user completion directory. The build bundles Python for regular CLI commands.
+The executable defaults to `~/.local/bin/signboxtools`. Add `~/.local/bin` to
+your PATH when needed. Fish loads completions from its user completion directory. The build bundles Python for regular CLI commands.
 
 ## Terminal UI
 
@@ -40,9 +58,10 @@ The probe uses the same HTTPS endpoint as `status`. Results in the profile list
 are kept for the current session. The installed profile is measured over the
 running tunnel. Run `signboxtools probe-relay` once with sudo to test other
 profiles while TUN is active. Setup adds an authenticated loopback-only SOCKS
-listener with a direct route and briefly restarts sing-box. Once enabled,
-TCP and UDP probes use that listener without sudo. Without the relay, the CLI
-asks for setup instead of testing a candidate through the installed tunnel.
+listener with a direct route and briefly restarts sing-box. It requires a
+running systemd service whose command reads the `/etc/sing-box` directory.
+The relay carries the candidate connection for subsequent HTTPS tests without
+sudo. See the [WSL runbook](docs/runbooks/wsl.md) for setup.
 
 ### IPv4 diagnostics
 
@@ -204,10 +223,14 @@ Run `make setup` to synchronize dependencies and enable Git hooks, then
 `make doctor` and `make verify`. See `make help` for every target and the
 [WSL runbook](docs/runbooks/wsl.md) for staging a Linux build.
 
+- [Documentation index](docs/README.md)
+- [Glossary](GLOSSARY.md) and [architecture decision records](docs/adr/README.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Coding standards](docs/CODING_STANDARDS.md)
 - [Testing](docs/TESTING.md)
 - [Delivery](docs/workflows/delivery.md)
 - [Agent instructions](AGENTS.md)
+
+[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 The development workflow follows [project-harness](https://github.com/gertyhiler/project-harness).

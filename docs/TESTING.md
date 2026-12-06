@@ -4,7 +4,9 @@ Run `make setup`, `make doctor` and `make verify` from the checkout. The
 standard run performs Ruff lint and format checks, validates tracked project
 document links, checks hook shell syntax, runs Python tests and exercises real
 Git hooks against temporary local remotes. Fish syntax is checked when Fish
-is available. The Linux CI workflow installs Fish and sing-box before testing.
+is available. The Linux CI workflow installs Fish and sing-box and runs
+`make verify REQUIRE_INTEGRATION=1`. It also runs `make check-harness` with
+Node.js to verify the vendored skills and their documentation contracts.
 
 ## Source-to-test map
 
@@ -27,7 +29,9 @@ run the document link checks. Run `make verify` for the complete local result.
 The test suite uses temporary paths, synthetic data and mocked service
 operations. The real SOCKS and configuration integration cases require
 sing-box and curl. A run on macOS without them reports skips. Confirm these
-cases on Linux or WSL before delivering changes to integration behavior.
+cases with `make verify REQUIRE_INTEGRATION=1` on Linux or WSL before delivering
+changes to integration behavior. This mode fails for missing integration
+tools, missing integration cases, or any skipped test.
 
 For packaging or runtime changes, build with `make build` on Linux or WSL
 and smoke-test `dist/signboxtools --version` and `--help`. Stage installation
