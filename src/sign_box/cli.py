@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-from sign_box import routing, runtime
+from sign_box import ipcheck, routing, runtime
 from sign_box.service import render_installed, stat_guard
 from sign_box.storage import URL, Paths, atomic_write, json_bytes, read_json, validate_name
 from sign_box.subscriptions import LIMIT, catalog
@@ -27,6 +27,7 @@ Examples:
   signboxtools add config 'hy2://password@proxy.example:443#Example'
   signboxtools list "example city"
   signboxtools test ID
+  signboxtools ip check [ID]
   signboxtools apply ID
   signboxtools routing enable NAME
   signboxtools routing check
@@ -83,6 +84,13 @@ def arguments():
         action.add_argument("name", **({"nargs": "?"} if name in {"check", "apply"} else {}))
         if name == "check":
             action.add_argument("--vpn", metavar="ID", help="validate with a different VPN profile")
+    ip = commands.add_parser("ip", help="diagnose the IPv4 exit")
+    ip_actions = ip.add_subparsers(dest="action", required=True)
+    ip_actions.add_parser(
+        "check", help="compare exit addresses, geolocation and public HTTPS endpoints"
+    ).add_argument(
+        "id", nargs="?", metavar="PROFILE", help="check a VPN profile instead of the current connection"
+    )
     test = commands.add_parser("test", help="check via temporary SOCKS without sudo")
     targets = test.add_mutually_exclusive_group(required=True)
     targets.add_argument("id", nargs="?")
@@ -433,6 +441,10 @@ def dispatch(parser, args, paths):
         manage_subscription(paths, args)
     elif command == "routing":
         return manage_routing(paths, args)
+    elif command == "ip":
+        result = ipcheck.check(paths, args.id)
+        print(result)
+        return int(not result.has_ipv4)
     elif command == "sync":
         return sync(paths, args.name, args.source)
     elif command == "list":

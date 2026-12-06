@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -180,28 +181,41 @@ def configure_probe_relay(paths):
         return credentials
 
 
-def profile_probe(paths, profile):
-    if service_state() != "active":
-        return timed_socks_probe(profile)
+def profile_route(paths, profile):
+    state = service_state()
+    if profile is None:
+        return ("system" if state == "active" else "system-stopped"), None
+    if state != "active":
+        return "socks", None
     try:
         config = read_json(LIVE)
     except (FileNotFoundError, PermissionError):
         config = None
     if config is not None:
         if same_outbound(outbound(profile), outbound(config)):
-            return timed_probe()
+            return "system", None
         if not any(entry.get("type") == "tun" for entry in config.get("inbounds", [])):
-            return timed_socks_probe(profile)
+            return "socks", None
     try:
         relay = read_json(relay_credentials(paths))
     except FileNotFoundError:
-        return ProbeResult("relay-required")
+        return "relay-required", None
     if not relay_ready(relay):
-        return ProbeResult("relay-unavailable")
-    return timed_socks_probe(profile, relay)
+        return "relay-unavailable", None
+    return "socks", relay
 
 
-def timed_socks_probe(profile, relay=None):
+def profile_probe(paths, profile):
+    route, relay = profile_route(paths, profile)
+    if route == "system":
+        return timed_probe()
+    if route == "socks":
+        return timed_socks_probe(profile, relay) if relay else timed_socks_probe(profile)
+    return ProbeResult(route)
+
+
+@contextmanager
+def socks_connection(profile, relay=None):
     with tempfile.TemporaryDirectory(prefix="sign-box-probe-") as directory:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -242,10 +256,13 @@ def timed_socks_probe(profile, relay=None):
                     try:
                         with socket.create_connection(("127.0.0.1", port), 0.1):
                             if process.poll() is None:
-                                return timed_probe(f"socks5h://127.0.0.1:{port}")
+                                break
                     except ConnectionRefusedError:
                         time.sleep(0.1)
-                return ProbeResult("error")
+                else:
+                    yield None
+                    return
+                yield f"socks5h://127.0.0.1:{port}"
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -253,6 +270,11 @@ def timed_socks_probe(profile, relay=None):
                         process.wait(timeout=2)
                     except subprocess.TimeoutExpired:
                         process.kill()
+
+
+def timed_socks_probe(profile, relay=None):
+    with socks_connection(profile, relay) as proxy:
+        return timed_probe(proxy) if proxy else ProbeResult("error")
 
 
 def socks_probe(profile):

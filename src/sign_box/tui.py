@@ -11,13 +11,13 @@ from urllib.parse import urlsplit
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, OptionList, Static
 from textual.widgets.option_list import Option
 from textual.worker import Worker, WorkerState
 
-from sign_box import routing, runtime
+from sign_box import ipcheck, routing, runtime
 from sign_box.cli import VERSION, current_routing, finish_apply, prepare_apply, probe_failure, sync
 from sign_box.storage import read_json
 
@@ -255,6 +255,44 @@ class AddLink(ModalScreen[str | None]):
             self.dismiss(None)
 
 
+class IPCheckDialog(ModalScreen[None]):
+    BINDINGS: ClassVar = [Binding("escape,q", "close", "Close")]
+
+    def __init__(self, paths, profile):
+        super().__init__()
+        self.paths = paths
+        self.profile = profile
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog ip-dialog"):
+            yield Static("IPv4 check", classes="dialog-title")
+            with VerticalScroll(id="ip-scroll"):
+                yield Static("Checking…", id="ip-report", markup=False)
+            with Horizontal(classes="dialog-actions"):
+                yield Button("Close", id="ip-close", compact=True)
+
+    def on_mount(self):
+        self.query_one("#ip-scroll").focus()
+        self.run_worker(self.check, thread=True, exit_on_error=False)
+
+    def check(self):
+        if self.profile is None:
+            return ipcheck.check(self.paths)
+        return ipcheck.check(self.paths, self.profile.identifier, self.profile.config)
+
+    def on_worker_state_changed(self, event: Worker.StateChanged):
+        if event.state == WorkerState.SUCCESS:
+            self.query_one("#ip-report", Static).update(str(event.worker.result))
+        elif event.state == WorkerState.ERROR:
+            self.query_one("#ip-report", Static).update(f"Check failed: {event.worker.error}")
+
+    def on_button_pressed(self, _event: Button.Pressed):
+        self.action_close()
+
+    def action_close(self):
+        self.dismiss()
+
+
 class SignBoxApp(App):
     TITLE = "signboxtools"
     ENABLE_COMMAND_PALETTE = False
@@ -269,7 +307,7 @@ class SignBoxApp(App):
     #footer { border-top: solid $primary; height: 2; padding: 0 1; }
     #keys { width: 1fr; height: 1; }
     #version { width: auto; height: 1; color: $text-muted; }
-    ApplyConfirm, ChoiceDialog, AddLink { align: center middle; }
+    ApplyConfirm, ChoiceDialog, AddLink, IPCheckDialog { align: center middle; }
     .dialog {
         width: 46;
         max-width: 94%;
@@ -280,6 +318,8 @@ class SignBoxApp(App):
     }
     .choice-dialog { width: 30; }
     RoutingChoice .choice-dialog { width: 44; }
+    .ip-dialog { width: 66; max-height: 90%; }
+    #ip-scroll { height: auto; max-height: 65vh; }
     .dialog-title { text-style: bold; }
     .dialog-hint { color: $text-muted; }
     .dialog OptionList, .dialog OptionList:focus {
@@ -304,6 +344,7 @@ class SignBoxApp(App):
         Binding("enter", "activate_row", "Apply / Toggle group", priority=True),
         Binding("/", "search", "Search"),
         Binding("p", "ping", "Ping"),
+        Binding("i", "ip_check", "IP check"),
         Binding("a", "add", "Add"),
         Binding("r", "refresh_subscription", "Refresh"),
         Binding("t", "choose_routing", "Routing"),
@@ -462,7 +503,14 @@ class SignBoxApp(App):
     def render_keys(self):
         key = self.selected()
         toggle = {"active": "s Stop", "inactive": "s Start", "failed": "s Start"}
-        keys = ["a Add", "t Routing", toggle.get(self.service, "s Start / Stop"), "/ Search", "q / Esc Quit"]
+        keys = [
+            "a Add",
+            "t Routing",
+            "i IP",
+            toggle.get(self.service, "s Start / Stop"),
+            "/ Search",
+            "q / Esc Quit",
+        ]
         if key in self.profiles:
             keys = ["p Ping", "Enter Apply", *keys]
         elif key.startswith("group:") and key[6:] in self.subscriptions:
@@ -592,6 +640,9 @@ class SignBoxApp(App):
             profile = self.profiles[key]
             self.start_job("ping", key, lambda: runtime.profile_probe(self.paths, profile.config))
             self.render_profiles()
+
+    def action_ip_check(self):
+        self.push_screen(IPCheckDialog(self.paths, self.profiles.get(self.selected())))
 
     def action_refresh_subscription(self):
         key = self.selected()

@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 from textual.widgets import Input, Static
 
-from sign_box import runtime
+from sign_box import ipcheck, runtime
 from sign_box.cli import VERSION
 from sign_box.storage import Paths, atomic_write, json_bytes
-from sign_box.tui import AddChoice, AddLink, ApplyConfirm, RoutingChoice, Settings, SignBoxApp
+from sign_box.tui import AddChoice, AddLink, ApplyConfirm, IPCheckDialog, RoutingChoice, Settings, SignBoxApp
 
 
 class TerminalTests(unittest.IsolatedAsyncioTestCase):
@@ -163,6 +163,21 @@ class TerminalTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 prepare.assert_called_once_with(self.paths, None, ("udp-direct", "work"))
                 finish.assert_called_once_with(self.paths, None, {"fake": True})
+
+    async def test_ip_check_opens_scrollable_report_for_selected_vpn(self):
+        report = ipcheck.Report(("IPv4 diagnostics",) * 18 + ("Claude: HTTP 403",), True)
+        with patch("sign_box.tui.ipcheck.check", return_value=report) as check:
+            async with self.app.run_test(size=(40, 15)) as pilot:
+                await pilot.press("j", "i")
+                await pilot.pause()
+                self.assertIsInstance(self.app.screen, IPCheckDialog)
+                self.assertEqual(check.call_args.args[1], self.first)
+                self.assertIn(
+                    "Claude: HTTP 403", str(self.app.screen.query_one("#ip-report", Static).content)
+                )
+                self.assertGreater(self.app.screen.query_one("#ip-scroll").max_scroll_y, 0)
+                await pilot.press("escape")
+                self.assertNotIsInstance(self.app.screen, IPCheckDialog)
 
     def test_xdg_settings(self):
         self.assertTrue(Settings.load(self.paths).nerd_icons)

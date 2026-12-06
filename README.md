@@ -27,6 +27,7 @@ under Local profiles. Without an interactive terminal, the command prints help.
 | `j` / `↓`, `k` / `↑` | Select a row |
 | `h` / `←`, `l` / `→` | Collapse or expand the group. From a profile, `h` returns to its group |
 | `p` | Measure HTTPS time to first byte through the selected profile |
+| `i` | Check IPv4 for the selected profile, or the current system route on a group row |
 | `a` | Open the menu to add a subscription or a profile link |
 | `Enter` | Confirm applying a profile or toggle a subscription group |
 | `r` | Refresh the selected subscription |
@@ -42,6 +43,25 @@ profiles while TUN is active. Setup adds an authenticated loopback-only SOCKS
 listener with a direct route and briefly restarts sing-box. Once enabled,
 TCP and UDP probes use that listener without sudo. Without the relay, the CLI
 asks for setup instead of testing a candidate through the installed tunnel.
+
+### IPv4 diagnostics
+
+```bash
+signboxtools ip check
+signboxtools ip check PROFILE_ID
+```
+
+The check takes fresh IPv4 samples from ipify and AWS Check IP. It compares
+GeoJS and ipapi.is for the first successful address and flags differences in
+observed addresses and country results. It also reports HTTP status or
+connection errors from the public Claude and Antigravity websites. The report
+does not test account sign-in, regional eligibility or IP reputation.
+
+The command without a profile uses the current machine's network path and
+applied routing policy. A candidate uses one temporary SOCKS session, with the
+existing probe relay when TUN is active. For IPv4-only checks curl resolves
+public endpoint names locally and sends the HTTPS connections through SOCKS.
+Run the check from the OS whose network path you want to evaluate.
 
 During apply and service control the normal terminal is available for sudo. The existing rollback
 restores the previous config and service state if switching fails.
