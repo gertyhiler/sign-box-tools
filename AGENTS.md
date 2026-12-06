@@ -2,7 +2,8 @@
 
 This checkout contains the MIT-licensed Python CLI and Textual TUI. Linux and
 WSL with systemd are the runtime targets. macOS supports development and local
-checks. Use English for public docs and Russian for status reports to the owner.
+checks. Use English for canonical public docs, keep `README.ru.md` aligned
+with the English README, and write status reports to the owner in Russian.
 
 - Keep VPN credentials, subscription URLs, private routing data and live
   configuration in user-owned XDG directories. Use synthetic fixtures here.
